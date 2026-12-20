@@ -1,0 +1,1079 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#075985">
+    <title>Les Guick de l'eau — Salle Collaborative</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- Google Font: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            background: linear-gradient(145deg, #eaf7f8, #d7f1f5);
+            color: #173b43;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in {
+            animation: fadeIn 0.25s ease-out;
+        }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #94c5cc; border-radius: 999px; }
+        ::-webkit-scrollbar-thumb:hover { background: #168aad; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- ÉCRAN D'ACCUEIL / CONNEXION -->
+    <div id="lobby-screen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gradient-to-br from-[#075985] via-[#168aad] to-[#0c4a6e]">
+        <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl p-6 sm:p-8 animate-fade-in relative">
+            <div class="text-center mb-6 pt-2">
+                <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-[#eaf7f8] text-3xl mb-3 shadow-inner">💧</div>
+                <h1 class="text-2xl sm:text-3xl font-extrabold text-[#075985]">Les Guick de l’eau</h1>
+                <p id="lobby-etab-label" class="text-sm font-bold text-[#168aad] mt-1">Salle collaborative • ODD 6 &amp; ODD 14</p>
+            </div>
+
+            <div class="space-y-4">
+                <div>
+                    <label for="player-name-input" class="block text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">Votre prénom / collège</label>
+                    <input id="player-name-input" type="text" placeholder="Ex : Bazas, Lados, Marie..."
+                        class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-[#168aad] focus:ring-2 focus:ring-[#168aad]/20 outline-none font-medium text-slate-800">
+                </div>
+
+                <div id="room-code-group">
+                    <label for="room-code-input" class="block text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">Votre code postal / code de salle</label>
+                    <input id="room-code-input" type="text" placeholder="Ex : 33430 (ou BAZAS33430)"
+                        class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-[#168aad] focus:ring-2 focus:ring-[#168aad]/20 outline-none font-medium text-slate-800">
+                    <p class="text-[11px] text-slate-400 mt-1">Saisissez votre nom (ex : Bazas) puis votre code (ex : 33430).</p>
+                </div>
+
+                <button type="button" id="join-room-btn"
+                    class="w-full py-3.5 rounded-xl bg-[#075985] hover:bg-[#0c4a6e] text-white font-bold text-base shadow-lg shadow-[#075985]/25 transition active:scale-[0.99] flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-right-to-bracket"></i>
+                    Rejoindre la classe virtuelle
+                </button>
+            </div>
+
+            <p id="mode-indicator" class="text-[11px] text-center text-slate-400 mt-5">
+                Chargement du mode de synchronisation...
+            </p>
+        </div>
+    </div>
+
+    <!-- APPLICATION PRINCIPALE -->
+    <div id="app-screen" class="hidden flex-col min-h-screen">
+        <!-- EN-TÊTE -->
+        <header class="sticky top-0 z-30 bg-[#075985] text-white shadow-md">
+            <div class="max-w-7xl mx-auto px-3 sm:px-5 h-16 flex items-center justify-between gap-2">
+                <!-- Gauche : Logo + Établissement + Code salle -->
+                <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+                    <span class="text-2xl shrink-0">💧</span>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <h1 class="font-extrabold text-sm sm:text-base truncate leading-tight">Les Guick de l’eau</h1>
+                            <span id="header-etab-badge" class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-white/15 text-[11px] font-bold text-cyan-100 truncate">Établissement</span>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <span id="header-room-code" class="text-[11px] font-bold bg-white/15 px-2 py-0.5 rounded-md tracking-wider">BAZAS33430</span>
+                            <button type="button" id="copy-code-btn" title="Copier le lien d'invitation complet" class="text-white/80 hover:text-white text-xs">
+                                <i class="fa-regular fa-copy"></i>
+                            </button>
+                            <button type="button" id="lock-room-btn" title="Verrouiller / Déverrouiller la salle" class="ml-1 px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-[11px] font-bold flex items-center gap-1 transition">
+                                <i id="lock-icon" class="fa-solid fa-lock-open"></i>
+                                <span id="lock-label" class="hidden md:inline">Ouverte</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Centre : Contrôles Audio/Vidéo + Outils -->
+                <div class="flex items-center gap-1.5 sm:gap-2">
+                    <span class="hidden sm:inline-flex items-center gap-1.5 bg-white/10 px-3 py-1 rounded-full text-xs font-semibold text-cyan-100">
+                        <i class="fa-solid fa-droplet text-cyan-300"></i>
+                        ODD 6 &amp; ODD 14
+                    </span>
+                </div>
+
+                <!-- Droite : Participants + Quitter -->
+                <div class="flex items-center gap-2">
+                    <span class="hidden md:inline-flex items-center gap-1.5 bg-white/10 px-2.5 py-1 rounded-full text-xs font-bold">
+                        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                        <span id="participants-count">1</span>
+                    </span>
+                    <button type="button" id="toggle-sidebar-mobile" title="Ouvrir le chat"
+                        class="lg:hidden w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition">
+                        <i class="fa-solid fa-comments text-sm"></i>
+                    </button>
+                    <button type="button" id="leave-room-btn" title="Quitter la salle"
+                        class="w-9 h-9 rounded-xl bg-rose-500/80 hover:bg-rose-600 text-white flex items-center justify-center transition">
+                        <i class="fa-solid fa-right-from-bracket text-sm"></i>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- CONTENU PRINCIPAL -->
+        <div class="flex-1 max-w-[1600px] w-full mx-auto flex flex-col lg:flex-row gap-4 p-3 sm:p-5">
+
+            <!-- BANDEAU GAUCHE : CONTRÔLES + PARTICIPANTS VIDÉO / AUDIO -->
+            <aside aria-label="Contrôles et participants"
+                class="flex flex-col gap-3 lg:w-60 xl:w-64 shrink-0 lg:sticky lg:top-20 lg:self-start">
+                <nav aria-label="Contrôles de la salle"
+                    class="flex items-center justify-center gap-2 bg-white rounded-3xl shadow-md shadow-[#075985]/10 border border-white p-2.5 sm:p-3">
+                    <button type="button" id="mic-btn" title="Activer / Couper le micro"
+                        class="w-11 h-11 rounded-2xl bg-[#075985]/10 hover:bg-[#075985]/20 text-[#075985] flex items-center justify-center transition">
+                        <i id="mic-icon" class="fa-solid fa-microphone-slash text-base"></i>
+                    </button>
+                    <button type="button" id="cam-btn" title="Activer / Couper la caméra"
+                        class="w-11 h-11 rounded-2xl bg-[#075985]/10 hover:bg-[#075985]/20 text-[#075985] flex items-center justify-center transition">
+                        <i id="cam-icon" class="fa-solid fa-video-slash text-base"></i>
+                    </button>
+                    <button type="button" id="toggle-video-strip-btn" title="Afficher / Masquer le bandeau vidéo"
+                        class="h-11 px-3 rounded-2xl bg-[#eaf7f8] hover:bg-[#d9f0f2] text-[#075985] flex items-center justify-center gap-1.5 text-[11px] font-bold transition">
+                        <i class="fa-solid fa-table-cells-large text-sm"></i>
+                        <span id="toggle-video-strip-label">Vidéo</span>
+                    </button>
+                    <button type="button" id="toggle-whiteboard-btn" title="Afficher / Masquer le tableau blanc"
+                        class="h-11 px-3 rounded-2xl bg-[#eaf7f8] hover:bg-[#d9f0f2] text-[#075985] flex items-center justify-center gap-1.5 text-[11px] font-bold transition">
+                        <i class="fa-solid fa-pen-to-square text-sm"></i>
+                        <span>Tableau</span>
+                    </button>
+                </nav>
+
+                <!-- BANDEAU VIDÉO / AUDIO -->
+                <section id="video-section" class="bg-white rounded-3xl shadow-md shadow-[#075985]/10 border border-white p-3 sm:p-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                        <div class="flex items-center gap-2 text-xs font-bold text-[#075985] uppercase tracking-wide">
+                            <i class="fa-solid fa-video text-[#168aad]"></i>
+                            <span>Participants en vidéo / audio</span>
+                        </div>
+                        <button type="button" id="video-collapse-btn" class="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center">
+                            <i id="video-collapse-icon" class="fa-solid fa-chevron-up text-xs"></i>
+                        </button>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                        <!-- Vumètre audio en direct -->
+                        <div id="mic-meter-wrap" class="hidden items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-[10px] font-bold text-slate-600">
+                            <i class="fa-solid fa-waveform-lines text-emerald-500"></i>
+                            <div class="w-14 h-2 bg-slate-200 rounded-full overflow-hidden">
+                                <div id="mic-level-bar" class="h-full bg-emerald-500 transition-all duration-75" style="width: 0%"></div>
+                            </div>
+                        </div>
+                        <button type="button" id="test-av-btn" class="w-full px-2.5 py-1.5 rounded-lg bg-[#eaf7f8] hover:bg-[#d9f0f2] text-[#075985] text-[11px] font-bold transition flex items-center justify-center gap-1.5">
+                            <i class="fa-solid fa-sliders"></i>
+                            <span>Tester audio / vidéo</span>
+                        </button>
+                    </div>
+                    <div id="video-grid" class="grid grid-cols-2 lg:grid-cols-1 gap-2.5 max-h-[55vh] overflow-y-auto pr-0.5"></div>
+                </section>
+            </aside>
+
+            <!-- COLONNE CENTRALE : JEU + TABLEAU BLANC -->
+            <main class="flex-1 min-w-0 space-y-4">
+
+                <!-- ZONE DE JEU : LES GUICK DE L'EAU -->
+                <div class="w-full space-y-4">
+                    <section id="game-home" class="bg-white rounded-3xl shadow-md shadow-[#075985]/10 p-6 sm:p-8 text-center">
+                        <h2 class="text-2xl font-extrabold text-[#075985] mb-2">🎲 Comment jouer ?</h2>
+                        <p class="text-slate-600 mb-6">Les cartes <b>« Je sais »</b> et <b>« Je réfléchis »</b> (ODD 6 &amp; ODD 14) sont <b>mélangées</b>.<br>Choisissez une partie seul ou en équipes.</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <button type="button" onclick="window.startGame(1)" class="py-4 px-5 rounded-2xl bg-[#168aad] hover:bg-[#075985] text-white font-bold shadow-md transition">👤 Jouer seul</button>
+                            <button type="button" onclick="window.startGame(2)" class="py-4 px-5 rounded-2xl bg-[#168aad] hover:bg-[#075985] text-white font-bold shadow-md transition">👥 2 équipes</button>
+                            <button type="button" onclick="window.startGame(3)" class="py-4 px-5 rounded-2xl bg-[#168aad] hover:bg-[#075985] text-white font-bold shadow-md transition">👥 3 équipes</button>
+                        </div>
+                    </section>
+
+                    <section id="game-board" class="hidden bg-white rounded-3xl shadow-md shadow-[#075985]/10 p-5 sm:p-7 space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-wrap gap-2">
+                                <span id="badge-odd" class="px-3 py-1 rounded-full bg-[#d9f0f2] text-[#075985] font-bold text-xs"></span>
+                                <span id="badge-level" class="px-3 py-1 rounded-full bg-[#d9f0f2] text-[#075985] font-bold text-xs"></span>
+                                <span id="badge-pts" class="px-3 py-1 rounded-full bg-amber-100 text-amber-800 font-bold text-xs"></span>
+                            </div>
+                            <button type="button" onclick="window.buzz()" class="px-4 py-1.5 rounded-full bg-amber-400 hover:bg-amber-500 text-amber-950 font-extrabold text-xs shadow-sm transition flex items-center gap-1.5">
+                                <i class="fa-solid fa-hand"></i>
+                                Buzz / Lever la main
+                            </button>
+                        </div>
+
+                        <div id="game-turn" class="p-3 rounded-2xl bg-[#fff7df] text-[#493500] font-bold text-sm text-center"></div>
+                        <div id="game-scores" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5"></div>
+
+                        <div>
+                            <div class="h-2.5 bg-[#dbe9eb] rounded-full overflow-hidden">
+                                <div id="game-progress" class="h-full bg-[#168aad] transition-all duration-300" style="width: 0%"></div>
+                            </div>
+                            <p id="game-counter" class="text-xs text-slate-500 mt-1 text-right font-medium"></p>
+                        </div>
+
+                        <div id="game-question" class="text-xl sm:text-2xl md:text-3xl font-extrabold text-[#173b43] leading-snug py-3"></div>
+
+                        <button type="button" id="hint-btn" onclick="window.showHint()" class="px-4 py-2.5 rounded-xl bg-[#d9f0f2] hover:bg-[#c5e8ec] text-[#173b43] font-bold text-sm transition">
+                            💡 Besoin d’un indice ?
+                        </button>
+                        <div id="game-hint" class="hidden p-4 rounded-2xl bg-[#fff7df] text-amber-950 text-sm">
+                            <span class="font-bold">💡 Indice :</span> <span id="hint-text"></span>
+                        </div>
+
+                        <button type="button" id="answer-btn" onclick="window.showAnswer()" class="w-full py-3 rounded-2xl bg-[#168aad] hover:bg-[#075985] text-white font-bold text-base shadow-md transition">
+                            Voir la réponse
+                        </button>
+                        <div id="game-answer" class="hidden p-4 rounded-2xl bg-[#e8f7eb] border-l-4 border-[#3a9d5d] text-emerald-950 text-sm sm:text-base">
+                            <div class="font-bold mb-1">✅ Réponse attendue :</div>
+                            <span id="answer-text"></span>
+                        </div>
+
+                        <div class="flex flex-wrap gap-2.5 pt-2">
+                            <button type="button" id="point-btn" onclick="window.awardPoints()" class="hidden flex-1 py-3 px-4 rounded-2xl bg-[#f4b942] hover:bg-[#e5a82e] text-[#493500] font-extrabold text-sm shadow-sm transition">
+                                ⭐ Réponse trouvée (+points)
+                            </button>
+                            <button type="button" onclick="window.nextCard()" class="flex-1 py-3 px-4 rounded-2xl bg-[#d9f0f2] hover:bg-[#c5e8ec] text-[#173b43] font-bold text-sm transition">
+                                🎲 Piocher la suivante
+                            </button>
+                            <button type="button" onclick="window.resetToHome()" class="py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm transition">
+                                Quitter
+                            </button>
+                        </div>
+                    </section>
+
+                    <section id="game-end" class="hidden bg-white rounded-3xl shadow-md shadow-[#075985]/10 p-6 sm:p-8 text-center space-y-4">
+                        <h2 class="text-3xl font-extrabold text-[#075985]">🎉 Partie terminée !</h2>
+                        <p id="end-result" class="text-slate-600 font-medium"></p>
+                        <div id="final-scores" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+                        <button type="button" onclick="window.resetToHome()" class="py-3 px-6 rounded-2xl bg-[#168aad] hover:bg-[#075985] text-white font-bold shadow-md transition">
+                            🔄 Rejouer
+                        </button>
+                    </section>
+                </div>
+
+                <!-- TABLEAU BLANC COLLABORATIF -->
+                <section id="whiteboard-section" class="hidden bg-white rounded-3xl shadow-md shadow-[#075985]/10 border border-white p-3 sm:p-4 animate-fade-in">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <div class="flex items-center gap-2 text-sm font-bold text-[#075985]">
+                            <i class="fa-solid fa-pen-to-square text-[#168aad]"></i>
+                            <span>Tableau blanc collaboratif</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                                <button type="button" onclick="window.setBrushColor('#075985')" title="Bleu eau" class="w-6 h-6 rounded-lg bg-[#075985] border-2 border-white shadow-sm hover:scale-110 transition"></button>
+                                <button type="button" onclick="window.setBrushColor('#168aad')" title="Cyan" class="w-6 h-6 rounded-lg bg-[#168aad] border-2 border-white shadow-sm hover:scale-110 transition"></button>
+                                <button type="button" onclick="window.setBrushColor('#3a9d5d')" title="Vert" class="w-6 h-6 rounded-lg bg-[#3a9d5d] border-2 border-white shadow-sm hover:scale-110 transition"></button>
+                                <button type="button" onclick="window.setBrushColor('#f08a24')" title="Orange" class="w-6 h-6 rounded-lg bg-[#f08a24] border-2 border-white shadow-sm hover:scale-110 transition"></button>
+                                <button type="button" onclick="window.setBrushColor('#e11d48')" title="Rouge" class="w-6 h-6 rounded-lg bg-[#e11d48] border-2 border-white shadow-sm hover:scale-110 transition"></button>
+                                <button type="button" onclick="window.setBrushColor('#173b43')" title="Noir" class="w-6 h-6 rounded-lg bg-[#173b43] border-2 border-white shadow-sm hover:scale-110 transition"></button>
+                            </div>
+                            <select id="brush-size" onchange="window.setBrushSize(this.value)" class="px-2 py-1 rounded-xl bg-slate-100 text-xs font-bold text-slate-700 outline-none">
+                                <option value="2">Fin</option>
+                                <option value="4" selected>Moyen</option>
+                                <option value="8">Épais</option>
+                            </select>
+                            <button type="button" id="eraser-btn" onclick="window.toggleEraser()" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition flex items-center gap-1">
+                                <i class="fa-solid fa-eraser"></i>
+                                <span class="hidden sm:inline">Gomme</span>
+                            </button>
+                            <button type="button" onclick="window.clearWhiteboard()" class="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-700 text-xs font-bold transition flex items-center gap-1">
+                                <i class="fa-solid fa-trash-can"></i>
+                                <span class="hidden sm:inline">Effacer</span>
+                            </button>
+                            <button type="button" onclick="window.toggleWhiteboard()" title="Fermer le tableau blanc" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition">
+                                <i class="fa-solid fa-xmark text-xs"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="relative w-full h-64 sm:h-80 bg-white border-2 border-dashed border-[#94c5cc] rounded-2xl overflow-hidden touch-none">
+                        <canvas id="whiteboard-canvas" class="w-full h-full block cursor-crosshair"></canvas>
+                    </div>
+                </section>
+            </main>
+
+            <!-- COLONNE DROITE : CHAT & JOURNAL -->
+            <aside id="sidebar-panel" class="hidden lg:flex w-full lg:w-72 xl:w-80 flex-col bg-white rounded-3xl shadow-md shadow-[#075985]/10 border border-white overflow-hidden lg:h-[calc(100vh-6rem)] lg:sticky lg:top-20">
+                <div class="flex border-b border-slate-100">
+                    <button type="button" id="tab-chat" onclick="window.switchSidebarTab('chat')" class="flex-1 py-3 text-xs font-bold uppercase tracking-wide text-[#075985] border-b-2 border-[#075985] bg-[#eaf7f8]/50">
+                        <i class="fa-solid fa-comments mr-1"></i> Chat
+                    </button>
+                    <button type="button" id="tab-logs" onclick="window.switchSidebarTab('logs')" class="flex-1 py-3 text-xs font-bold uppercase tracking-wide text-slate-400 hover:text-slate-600">
+                        <i class="fa-solid fa-clock-rotate-left mr-1"></i> Activité
+                    </button>
+                </div>
+
+                <div id="chat-container" class="flex-1 flex flex-col min-h-[260px] overflow-hidden">
+                    <div id="chat-messages" class="flex-1 overflow-y-auto p-3 space-y-2.5 text-sm">
+                        <p class="text-xs text-slate-400 text-center py-4">Bienvenue dans le chat de la classe !</p>
+                    </div>
+                    <form id="chat-form" class="p-3 border-t border-slate-100 flex gap-2 bg-slate-50/60">
+                        <input id="chat-input" type="text" placeholder="Écrire un message..."
+                            class="flex-1 px-3 py-2 rounded-xl border border-slate-200 focus:border-[#168aad] outline-none text-sm bg-white">
+                        <button type="submit" class="px-3.5 rounded-xl bg-[#075985] hover:bg-[#0c4a6e] text-white transition">
+                            <i class="fa-solid fa-paper-plane text-xs"></i>
+                        </button>
+                    </form>
+                </div>
+
+                <div id="logs-container" class="hidden flex-1 overflow-y-auto p-3 space-y-2 text-xs text-slate-600">
+                    <p class="text-slate-400 text-center py-4">Aucune action récente.</p>
+                </div>
+            </aside>
+        </div>
+    </div>
+
+    <!-- CONTENEUR DE NOTIFICATIONS (TOASTS) -->
+    <div id="toast-container" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- LOGIQUE DE L'APPLICATION -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const quizData = {
+            6: {
+                base: [
+                    ["À quoi sert l’ODD 6 ?", "Pense à l’eau potable et aux eaux usées.", "Garantir l’accès à l’eau potable et à l’assainissement pour tous."],
+                    ["Qu’est-ce qu’une eau potable ?", "Peut-on la boire sans danger ?", "Une eau que l’on peut boire sans danger pour la santé."],
+                    ["Quelle est la plus grande réserve d’eau sur Terre ?", "Pense aux océans.", "Les océans, mais leur eau est salée."],
+                    ["L’eau douce représente-t-elle la majorité de l’eau sur Terre ?", "Compare l’eau des océans et l’eau douce.", "Non, l’eau douce représente une petite partie de l’eau présente sur Terre."],
+                    ["Qu’est-ce qu’une eau usée ?", "Que devient l’eau après une douche ?", "Une eau qui a été utilisée et qui doit être traitée."],
+                    ["À quoi sert une station d’épuration ?", "Que fait-on des eaux usées ?", "Elle traite les eaux usées pour réduire leur pollution."],
+                    ["Qu’est-ce qu’une nappe phréatique ?", "Cherche sous tes pieds !", "Une réserve d’eau souterraine."],
+                    ["Pourquoi l’eau est-elle indispensable à notre corps ?", "Peut-on vivre sans eau ?", "Elle est indispensable au fonctionnement de notre organisme."],
+                    ["Donne deux façons d’économiser l’eau chez toi.", "Pense à la douche et au robinet.", "Fermer le robinet, prendre des douches courtes, réparer les fuites, etc."],
+                    ["Pourquoi ne faut-il pas jeter de produits polluants dans l’évier ?", "Où peuvent-ils finir ?", "Ils peuvent polluer les eaux et les milieux naturels."]
+                ],
+                think: [
+                    ["Pourquoi peut-on manquer d’eau dans une région où il pleut parfois beaucoup ?", "La pluie tombe-t-elle régulièrement ? L’eau est-elle toujours disponible au bon endroit ?", "Les précipitations sont variables et inégalement réparties et les besoins peuvent être importants."],
+                    ["Une petite fuite d’eau est-elle vraiment un problème ?", "Imagine la fuite pendant plusieurs jours.", "Oui, une petite fuite permanente peut entraîner une importante perte d’eau."],
+                    ["Pourquoi éviter d’arroser son jardin en pleine journée lorsqu’il fait chaud ?", "Que devient une partie de l’eau ?", "Une partie de l’eau s’évapore avant d’être utilisée par les plantes."],
+                    ["Comment une zone humide peut-elle aider à protéger l’eau ?", "Est-ce seulement un endroit où il y a de l’eau ?", "Elle peut stocker de l’eau, ralentir les écoulements et contribuer à filtrer certains polluants."],
+                    ["Pourquoi une pollution dans une rivière peut-elle toucher des personnes très loin ?", "Dans quelle direction coule une rivière ?", "La pollution peut être transportée par le courant vers l’aval."],
+                    ["Pourquoi économiser l’eau permet-il aussi d’économiser de l’énergie ?", "L’eau doit-elle être pompée et traitée ?", "Le pompage, le traitement et la distribution de l’eau nécessitent de l’énergie."],
+                    ["Comment l’agriculture peut-elle avoir un impact sur l’eau ?", "Pense à l’irrigation, aux engrais et aux pesticides.", "Elle utilise de l’eau et certaines pratiques peuvent polluer les eaux."],
+                    ["Que se passe-t-il si une nappe phréatique est utilisée plus vite qu’elle ne se recharge ?", "La réserve peut-elle diminuer ?", "Son niveau peut baisser et la ressource devenir plus difficile à utiliser."],
+                    ["Pourquoi l’accès à l’eau potable est-il aussi une question d’égalité ?", "Tout le monde a-t-il le même accès à l’eau ?", "Certaines populations disposent de beaucoup moins d’eau potable ou d’infrastructures que d’autres."],
+                    ["Économiser un peu d’eau chacun peut-il vraiment faire une différence ?", "Et si des millions de personnes faisaient la même chose ?", "Oui, les économies individuelles deviennent importantes lorsqu’elles sont multipliées à grande échelle."]
+                ]
+            },
+            14: {
+                base: [
+                    ["À quoi sert l’ODD 14 ?", "Pense aux océans et aux mers.", "Protéger les océans, les mers et les ressources marines."],
+                    ["Quelle différence y a-t-il entre une mer et un océan ?", "Pense à leur taille.", "Un océan est généralement beaucoup plus vaste qu’une mer."],
+                    ["Cite deux animaux qui vivent dans les océans.", "Poisson, mammifère, reptile…", "Par exemple : dauphin, baleine, requin, tortue, poisson…"],
+                    ["Qu’est-ce que la biodiversité marine ?", "Pense à toutes les formes de vie dans la mer.", "L’ensemble des espèces et des écosystèmes marins."],
+                    ["Qu’est-ce que la surpêche ?", "Que se passe-t-il lorsque l’on pêche trop ?", "Pêcher les poissons plus vite qu’ils ne peuvent se reproduire."],
+                    ["Pourquoi le plastique est-il dangereux pour les animaux marins ?", "Peuvent-ils le manger ou s’y coincer ?", "Ils peuvent l’avaler ou s’y retrouver piégés."],
+                    ["Qu’est-ce qu’un récif corallien ?", "Quel organisme construit les coraux ?", "Un écosystème marin construit notamment par des coraux."],
+                    ["D’où peuvent venir les déchets retrouvés dans la mer ?", "Viennent-ils uniquement des bateaux ?", "Des terres, des rivières, des bateaux et des activités côtières notamment."],
+                    ["Les océans jouent-ils un rôle dans le climat ?", "Que peuvent-ils stocker et absorber ?", "Oui, ils jouent un rôle majeur dans la régulation du climat."],
+                    ["Qu’est-ce qu’une aire marine protégée ?", "Toutes les activités y sont-elles forcément autorisées ?", "Un espace marin où certaines activités sont réglementées pour protéger les milieux et les espèces."]
+                ],
+                think: [
+                    ["Comment un déchet jeté dans une rue peut-il finir dans l’océan ?", "Pense à la pluie et aux rivières.", "Il peut être transporté par les eaux de ruissellement ou les rivières jusqu’à la mer."],
+                    ["Pourquoi protéger les océans concerne-t-il aussi les personnes qui vivent loin de la mer ?", "Les océans influencent-ils seulement les régions côtières ?", "Ils jouent un rôle dans le climat, le cycle de l’eau, l’alimentation et l’économie."],
+                    ["Pourquoi ramasser un déchet sur une plage peut-il être utile ?", "Que peut-il devenir s’il reste sur place ?", "Il risque d’être emporté vers la mer ou d’être ingéré par un animal."],
+                    ["Pourquoi pêcher moins certains poissons peut-il permettre d’en avoir davantage dans le futur ?", "Pense à leur reproduction.", "Cela permet aux populations de se reproduire et de se renouveler."],
+                    ["Pourquoi la disparition d’une espèce marine peut-elle avoir des conséquences sur d’autres espèces ?", "Les espèces sont-elles toutes indépendantes ?", "Elles sont liées par les chaînes alimentaires et les écosystèmes."],
+                    ["Pourquoi le réchauffement de l’eau peut-il être dangereux pour les coraux ?", "As-tu déjà entendu parler du blanchissement des coraux ?", "Une eau trop chaude peut provoquer leur blanchissement et leur dégradation."],
+                    ["Pourquoi vaut-il mieux prévenir la dégradation d’un milieu marin que devoir le réparer ?", "Est-il facile de reconstruire un écosystème ?", "Les dommages peuvent être difficiles, longs ou parfois impossibles à réparer."],
+                    ["Un déchet en plastique jeté loin de la mer peut-il concerner l’ODD 14 ?", "Que peut faire l’eau de pluie ?", "Oui, il peut être transporté par les eaux jusqu’à une rivière puis jusqu’à la mer."],
+                    ["Quel lien peut-il y avoir entre notre alimentation et la protection des océans ?", "Pense aux produits issus de la pêche.", "Certains choix alimentaires peuvent contribuer à réduire la pression exercée sur les ressources marines."],
+                    ["Pourquoi faut-il que les citoyens, les entreprises et les États agissent ensemble pour protéger les océans ?", "Un seul acteur peut-il régler toutes les sources de pollution ?", "Les problèmes sont nombreux et nécessitent des actions complémentaires à différents niveaux."]
+                ]
+            }
+        };
+
+        let appId = typeof __app_id !== 'undefined' ? __app_id : 'guick-eau-app';
+        let db = null, auth = null, currentUser = null;
+        let roomCode = '';
+        let etabName = 'Salle collaborative • ODD 6 & ODD 14';
+        let playerName = 'Participant';
+        let roomLocked = false;
+        let localStream = null, micEnabled = false, camEnabled = false, isVideoStripCollapsed = false;
+        let unsubscribers = [];
+
+        let gameState = {
+            phase: 'home', deck: [], idx: 0, teams: [], currentTeam: 0,
+            hintShown: false, answerShown: false, earned: false
+        };
+
+        window.showToast = (message, type = 'info') => {
+            const container = document.getElementById('toast-container');
+            const colors = {
+                info: 'bg-[#075985] text-white',
+                success: 'bg-emerald-600 text-white',
+                error: 'bg-rose-600 text-white',
+                warn: 'bg-amber-500 text-white'
+            };
+            const el = document.createElement('div');
+            el.className = `pointer-events-auto px-4 py-2.5 rounded-2xl shadow-lg text-sm font-semibold animate-fade-in ${colors[type] || colors.info}`;
+            el.textContent = message;
+            container.appendChild(el);
+            setTimeout(() => el.remove(), 3500);
+        };
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyC753EQOksz0lDyoGZkp0k9bTa8IObg5IM",
+            authDomain: "guick-de-leau.firebaseapp.com",
+            projectId: "guick-de-leau",
+            storageBucket: "guick-de-leau.firebasestorage.app",
+            messagingSenderId: "1021437672278",
+            appId: "1:1021437672278:web:55e6aeeb3efbccb919f4f7"
+        };
+
+        const modeIndicator = document.getElementById('mode-indicator');
+        if (firebaseConfig) {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                modeIndicator.textContent = '🟢 Synchronisation temps réel activée (Firebase guick-de-leau)';
+            } catch (e) {
+                modeIndicator.textContent = '🟡 Mode local (vérifiez la configuration Firebase)';
+            }
+        } else {
+            modeIndicator.textContent = '🟡 Mode local (ajoutez votre firebaseConfig pour le multijoueur sur GitHub)';
+        }
+
+        const roomCollection = (name) => collection(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}_${name}`);
+        const gameDocRef = () => doc(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}_state`, 'game');
+        const metaDocRef = () => doc(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}_state`, 'meta');
+
+        // Liste blanche des salles autorisées (à compléter selon votre tableau LibreOffice)
+        const ALLOWED_ROOMS = {
+            'BAZAS33430': 'Collège de Bazas',
+            'LADOS33124': 'Collège de Lados'
+        };
+
+        const resolveRoomCode = (nameVal, rawCodeVal) => {
+            const cleanCode = (rawCodeVal || '').replace(/\s+/g, '').toUpperCase();
+            if (ALLOWED_ROOMS[cleanCode]) return cleanCode;
+            const cleanName = (nameVal || '').replace(/\s+/g, '').toUpperCase();
+            const combined = `${cleanName}${cleanCode}`;
+            if (ALLOWED_ROOMS[combined]) return combined;
+            return cleanCode || combined;
+        };
+
+        const resolveEtabName = (code, explicitEtab) => {
+            const upper = (code || '').toUpperCase();
+            if (ALLOWED_ROOMS[upper]) return ALLOWED_ROOMS[upper];
+            if (explicitEtab && explicitEtab.trim()) return explicitEtab.trim();
+            return 'Salle collaborative • ODD 6 & ODD 14';
+        };
+
+        const updateEtabUI = () => {
+            const lobbyLabel = document.getElementById('lobby-etab-label');
+            const headerBadge = document.getElementById('header-etab-badge');
+            if (lobbyLabel) lobbyLabel.textContent = etabName;
+            if (headerBadge) {
+                headerBadge.textContent = etabName;
+                headerBadge.classList.toggle('hidden', !etabName || etabName.includes('ODD 6'));
+                headerBadge.classList.toggle('sm:inline-flex', Boolean(etabName && !etabName.includes('ODD 6')));
+            }
+        };
+
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        const urlRoom = (hashParams.get('salle') || '').toUpperCase();
+        const urlEtab = hashParams.get('etab') || '';
+        const savedName = hashParams.get('nom') || localStorage.getItem('guick_player_name') || '';
+        const rawSavedRoom = urlRoom || localStorage.getItem('guick_room_code') || '';
+        const isUrlRoomAuthorized = !urlRoom || Boolean(ALLOWED_ROOMS[urlRoom]);
+        const savedRoom = ALLOWED_ROOMS[rawSavedRoom] ? rawSavedRoom : '';
+        const wasConnected = (hashParams.get('ok') === '1' || localStorage.getItem('guick_connected') === '1') && Boolean(savedRoom);
+        etabName = savedRoom ? resolveEtabName(savedRoom, urlEtab) : 'Salle collaborative • ODD 6 & ODD 14';
+
+        if (savedName && savedRoom) document.getElementById('player-name-input').value = savedName;
+        const roomInput = document.getElementById('room-code-input');
+        const roomGroup = document.getElementById('room-code-group');
+        if (savedRoom) {
+            roomInput.value = savedRoom;
+            roomCode = savedRoom;
+            if (urlRoom && roomGroup) {
+                roomGroup.classList.add('hidden');
+            }
+        } else {
+            localStorage.removeItem('guick_room_code');
+            localStorage.removeItem('guick_connected');
+            if (!isUrlRoomAuthorized) {
+                setTimeout(() => {
+                    window.showToast(`Accès refusé : la classe/salle « ${urlRoom} » n’est pas référencée.`, 'error');
+                }, 150);
+            }
+        }
+        updateEtabUI();
+
+        const isInIframe = (() => {
+            try { return window.self !== window.top; } catch (e) { return true; }
+        })();
+
+        const persistSession = (connected) => {
+            localStorage.setItem('guick_player_name', playerName);
+            localStorage.setItem('guick_room_code', roomCode);
+            localStorage.setItem('guick_etab_name', etabName);
+            localStorage.setItem('guick_connected', connected ? '1' : '0');
+            if (connected) {
+                window.location.hash = `salle=${encodeURIComponent(roomCode)}&etab=${encodeURIComponent(etabName)}&nom=${encodeURIComponent(playerName)}&ok=1`;
+            } else {
+                window.location.hash = `salle=${encodeURIComponent(roomCode)}&etab=${encodeURIComponent(etabName)}`;
+            }
+        };
+
+        const updateLockUI = () => {
+            const icon = document.getElementById('lock-icon');
+            const label = document.getElementById('lock-label');
+            const btn = document.getElementById('lock-room-btn');
+            if (!icon || !label || !btn) return;
+            icon.className = roomLocked ? 'fa-solid fa-lock' : 'fa-solid fa-lock-open';
+            label.textContent = roomLocked ? 'Verrouillée' : 'Ouverte';
+            btn.classList.toggle('bg-amber-500/80', roomLocked);
+            btn.classList.toggle('bg-white/15', !roomLocked);
+        };
+
+        const joinRoom = async (silent = false) => {
+            const nameVal = document.getElementById('player-name-input').value.trim();
+            const rawCodeVal = document.getElementById('room-code-input').value.trim() || roomCode;
+            if (!nameVal) return window.showToast('Veuillez entrer votre prénom ou collège.', 'warn');
+            const codeVal = resolveRoomCode(nameVal, rawCodeVal);
+            if (!codeVal || !ALLOWED_ROOMS[codeVal]) {
+                return window.showToast('Accès refusé : vous ne faites pas partie des classes référencées (ex : Bazas + 33430 ou Lados + 33124).', 'error');
+            }
+
+            playerName = nameVal;
+            roomCode = codeVal;
+            etabName = ALLOWED_ROOMS[roomCode];
+            persistSession(true);
+
+            document.getElementById('header-room-code').textContent = roomCode;
+            updateEtabUI();
+            document.getElementById('lobby-screen').classList.add('hidden');
+            document.getElementById('app-screen').classList.remove('hidden');
+            document.getElementById('app-screen').classList.add('flex');
+
+            renderParticipantsVideoGrid([]);
+
+            if (db && auth) {
+                try {
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                    currentUser = auth.currentUser;
+                    await setDoc(doc(roomCollection('participants'), currentUser.uid), {
+                        uid: currentUser.uid, name: playerName, joinedAt: Date.now()
+                    });
+                    subscribeRoom();
+                    if (!silent) await logAction('a rejoint la salle.');
+                } catch (e) {
+                    console.warn('Auth Firebase impossible, mode local actif.', e);
+                }
+            }
+            if (!silent) window.showToast(`Bienvenue dans la salle ${roomCode} (${etabName}) !`, 'success');
+        };
+
+        const leaveRoom = async () => {
+            persistSession(false);
+            if (db && currentUser) {
+                try { await deleteDoc(doc(roomCollection('participants'), currentUser.uid)); } catch (e) {}
+            }
+            unsubscribers.forEach(u => u && u());
+            unsubscribers = [];
+            if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+            micEnabled = false; camEnabled = false;
+            stopMicMeter();
+            updateMediaButtons();
+            document.getElementById('app-screen').classList.add('hidden');
+            document.getElementById('app-screen').classList.remove('flex');
+            document.getElementById('lobby-screen').classList.remove('hidden');
+        };
+
+        const copyInviteLink = () => {
+            const baseUrl = `${window.location.origin}${window.location.pathname}`;
+            const inviteUrl = `${baseUrl}#salle=${encodeURIComponent(roomCode)}&etab=${encodeURIComponent(etabName)}`;
+            const temp = document.createElement('input');
+            temp.value = inviteUrl;
+            document.body.appendChild(temp);
+            temp.select();
+            document.execCommand('copy');
+            document.body.removeChild(temp);
+            window.showToast('Lien d’invitation copié !', 'success');
+        };
+
+        const toggleRoomLock = async () => {
+            roomLocked = !roomLocked;
+            updateLockUI();
+            if (db && currentUser) {
+                try { await setDoc(metaDocRef(), { locked: roomLocked, updatedAt: Date.now() }, { merge: true }); } catch (e) {}
+            }
+            await logAction(roomLocked ? 'a verrouillé la salle.' : 'a déverrouillé la salle.');
+            window.showToast(roomLocked ? 'Salle verrouillée : plus de nouvelles entrées.' : 'Salle ouverte.', 'info');
+        };
+
+        function subscribeRoom() {
+            if (!db || !currentUser) return;
+            unsubscribers.push(onSnapshot(metaDocRef(), (snap) => {
+                if (snap.exists()) { roomLocked = Boolean(snap.data().locked); updateLockUI(); }
+            }));
+            unsubscribers.push(onSnapshot(roomCollection('participants'), (snap) => {
+                const list = snap.docs.map(d => d.data()).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+                const countEl = document.getElementById('participants-count');
+                if (countEl) countEl.textContent = list.length;
+                renderParticipantsVideoGrid(list);
+            }));
+            unsubscribers.push(onSnapshot(gameDocRef(), (snap) => {
+                if (snap.exists()) { gameState = snap.data(); renderGame(); }
+            }));
+            unsubscribers.push(onSnapshot(roomCollection('chat'), (snap) => {
+                const msgs = snap.docs.map(d => d.data()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+                const box = document.getElementById('chat-messages');
+                box.innerHTML = msgs.length
+                    ? msgs.map(m => `<div class="p-2.5 rounded-2xl bg-[#eaf7f8] text-slate-800"><div class="text-[11px] font-bold text-[#075985]">${m.name}</div><div>${m.text}</div></div>`).join('')
+                    : '<p class="text-xs text-slate-400 text-center py-4">Bienvenue dans le chat de la classe !</p>';
+                box.scrollTop = box.scrollHeight;
+            }));
+            unsubscribers.push(onSnapshot(roomCollection('logs'), (snap) => {
+                const logs = snap.docs.map(d => d.data()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                document.getElementById('logs-container').innerHTML = logs.length
+                    ? logs.map(l => `<div class="p-2 rounded-xl bg-slate-50 border border-slate-100"><span class="font-bold text-[#075985]">${l.name}</span> ${l.text}</div>`).join('')
+                    : '<p class="text-slate-400 text-center py-4">Aucune action récente.</p>';
+            }));
+            unsubscribers.push(onSnapshot(roomCollection('whiteboard'), (snap) => {
+                snap.docChanges().forEach(change => {
+                    if (change.type === 'added') {
+                        const d = change.doc.data();
+                        if (d.type === 'clear') {
+                            if (wbCtx && wbCanvas) wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
+                        } else {
+                            if (!wbCanvas) window.toggleWhiteboard();
+                            drawStrokeOnCanvas(d);
+                        }
+                    }
+                });
+            }));
+        }
+
+        async function saveGameState() {
+            renderGame();
+            if (db && currentUser) {
+                try { await setDoc(gameDocRef(), gameState); } catch (e) {}
+            }
+        }
+
+        async function logAction(text) {
+            const entry = { name: playerName, text, createdAt: Date.now() };
+            if (db && currentUser) {
+                try { await addDoc(roomCollection('logs'), entry); } catch (e) {}
+            } else {
+                const box = document.getElementById('logs-container');
+                const p = document.createElement('div');
+                p.className = 'p-2 rounded-xl bg-slate-50 border border-slate-100';
+                p.innerHTML = `<span class="font-bold text-[#075985]">${playerName}</span> ${text}`;
+                box.prepend(p);
+            }
+        }
+
+        window.startGame = async (teamCount) => {
+            const deck = [];
+            [6, 14].forEach(o => ['base', 'think'].forEach(l => quizData[o][l].forEach(d => deck.push({ odd: o, level: l, q: d[0], hint: d[1], answer: d[2] }))));
+            deck.sort(() => Math.random() - 0.5);
+            const teams = Array.from({ length: teamCount }, (_, i) => ({ name: teamCount === 1 ? 'Joueur' : `Équipe ${i + 1}`, score: 0 }));
+            gameState = { phase: 'playing', deck, idx: 0, teams, currentTeam: 0, hintShown: false, answerShown: false, earned: false };
+            await saveGameState();
+            await logAction(`a lancé une partie (${teamCount === 1 ? 'solo' : teamCount + ' équipes'}).`);
+        };
+        window.showHint = async () => { gameState.hintShown = true; await saveGameState(); };
+        window.showAnswer = async () => { gameState.answerShown = true; await saveGameState(); };
+        window.awardPoints = async () => {
+            if (gameState.earned) return;
+            const pts = gameState.deck[gameState.idx].level === 'base' ? 1 : 2;
+            gameState.teams[gameState.currentTeam].score += pts;
+            gameState.earned = true;
+            await saveGameState();
+            await logAction(`a attribué +${pts} pt(s) à ${gameState.teams[gameState.currentTeam].name}.`);
+        };
+        window.nextCard = async () => {
+            if (gameState.idx < gameState.deck.length - 1) {
+                gameState.idx++;
+                gameState.currentTeam = gameState.teams.length > 1 ? (gameState.currentTeam + 1) % gameState.teams.length : 0;
+                gameState.hintShown = false; gameState.answerShown = false; gameState.earned = false;
+            } else { gameState.phase = 'end'; }
+            await saveGameState();
+        };
+        window.resetToHome = async () => { gameState.phase = 'home'; await saveGameState(); };
+        window.buzz = async () => {
+            window.showToast(`✋ ${playerName} a levé la main !`, 'warn');
+            await logAction('a buzzé / levé la main !');
+        };
+
+        function renderGame() {
+            document.getElementById('game-home').classList.toggle('hidden', gameState.phase !== 'home');
+            document.getElementById('game-board').classList.toggle('hidden', gameState.phase !== 'playing');
+            document.getElementById('game-end').classList.toggle('hidden', gameState.phase !== 'end');
+
+            if (gameState.phase === 'playing' && gameState.deck.length) {
+                const d = gameState.deck[gameState.idx];
+                const pts = d.level === 'base' ? 1 : 2;
+                document.getElementById('badge-odd').textContent = d.odd === 6 ? '💧 ODD 6' : '🌊 ODD 14';
+                document.getElementById('badge-level').textContent = d.level === 'base' ? '🟢 JE SAIS' : '🟠 JE RÉFLÉCHIS';
+                document.getElementById('badge-pts').textContent = `${pts} point${pts > 1 ? 's' : ''}`;
+                document.getElementById('game-turn').textContent = gameState.teams.length === 1 ? '👤 À toi de répondre' : `🎯 À ${gameState.teams[gameState.currentTeam].name} de répondre`;
+                document.getElementById('game-scores').innerHTML = gameState.teams.map((t, i) => `
+                    <div class="p-3 rounded-2xl border-2 text-center ${i === gameState.currentTeam ? 'border-[#168aad] bg-[#eaf7f8]' : 'border-slate-100 bg-white'}">
+                        <div class="text-xs font-bold text-slate-500">${t.name}</div>
+                        <div class="text-xl font-extrabold text-[#075985]">${t.score} pt${t.score > 1 ? 's' : ''}</div>
+                    </div>`).join('');
+                document.getElementById('game-progress').style.width = `${(gameState.idx / gameState.deck.length) * 100}%`;
+                document.getElementById('game-counter').textContent = `Carte ${gameState.idx + 1} / ${gameState.deck.length}`;
+                document.getElementById('game-question').textContent = d.q;
+                document.getElementById('hint-text').textContent = d.hint;
+                document.getElementById('game-hint').classList.toggle('hidden', !gameState.hintShown);
+                document.getElementById('hint-btn').classList.toggle('hidden', gameState.hintShown);
+                document.getElementById('answer-text').textContent = d.answer;
+                document.getElementById('game-answer').classList.toggle('hidden', !gameState.answerShown);
+                document.getElementById('point-btn').classList.toggle('hidden', !gameState.answerShown || gameState.earned);
+            } else if (gameState.phase === 'end') {
+                const sorted = [...gameState.teams].sort((a, b) => b.score - a.score);
+                document.getElementById('end-result').textContent = gameState.teams.length === 1 ? 'Bravo, vous avez terminé le paquet !' : 'Classement final :';
+                document.getElementById('final-scores').innerHTML = sorted.map((t, i) => `
+                    <div class="p-4 rounded-2xl border-2 border-[#d9f0f2] bg-[#eaf7f8]/60 text-center">
+                        <div class="text-xs font-bold text-slate-500">${gameState.teams.length > 1 ? (i + 1) + 'e · ' : ''}${t.name}</div>
+                        <div class="text-2xl font-extrabold text-[#075985]">${t.score} pt${t.score > 1 ? 's' : ''}</div>
+                    </div>`).join('');
+            }
+        }
+
+        window.switchSidebarTab = (tab) => {
+            const isChat = tab === 'chat';
+            document.getElementById('chat-container').classList.toggle('hidden', !isChat);
+            document.getElementById('logs-container').classList.toggle('hidden', isChat);
+            document.getElementById('tab-chat').className = isChat
+                ? 'flex-1 py-3 text-xs font-bold uppercase tracking-wide text-[#075985] border-b-2 border-[#075985] bg-[#eaf7f8]/50'
+                : 'flex-1 py-3 text-xs font-bold uppercase tracking-wide text-slate-400 hover:text-slate-600';
+            document.getElementById('tab-logs').className = !isChat
+                ? 'flex-1 py-3 text-xs font-bold uppercase tracking-wide text-[#075985] border-b-2 border-[#075985] bg-[#eaf7f8]/50'
+                : 'flex-1 py-3 text-xs font-bold uppercase tracking-wide text-slate-400 hover:text-slate-600';
+        };
+
+        // VUMÈTRE AUDIO EN DIRECT
+        let audioCtx = null, analyser = null, micMeterRaf = null;
+        function startMicMeter() {
+            const wrap = document.getElementById('mic-meter-wrap');
+            const bar = document.getElementById('mic-level-bar');
+            if (!localStream || !localStream.getAudioTracks().length || !wrap || !bar) return;
+            wrap.classList.remove('hidden');
+            wrap.classList.add('flex');
+            try {
+                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const source = audioCtx.createMediaStreamSource(localStream);
+                analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 256;
+                source.connect(analyser);
+                const data = new Uint8Array(analyser.frequencyBinCount);
+                const tick = () => {
+                    if (!micEnabled || !analyser) { bar.style.width = '0%'; return; }
+                    analyser.getByteFrequencyData(data);
+                    const avg = data.reduce((a, b) => a + b, 0) / data.length;
+                    bar.style.width = `${Math.min(100, Math.round((avg / 90) * 100))}%`;
+                    micMeterRaf = requestAnimationFrame(tick);
+                };
+                if (micMeterRaf) cancelAnimationFrame(micMeterRaf);
+                tick();
+            } catch (e) {}
+        }
+        function stopMicMeter() {
+            if (micMeterRaf) cancelAnimationFrame(micMeterRaf);
+            const wrap = document.getElementById('mic-meter-wrap');
+            const bar = document.getElementById('mic-level-bar');
+            if (bar) bar.style.width = '0%';
+            if (wrap) { wrap.classList.add('hidden'); wrap.classList.remove('flex'); }
+        }
+
+        async function ensureTrack(kind) {
+            if (isInIframe) {
+                window.showToast('Aperçu bloqué : ouvrez sur GitHub Pages ou dans un nouvel onglet pour micro/caméra.', 'warn');
+                return null;
+            }
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                window.showToast('Votre navigateur ne supporte pas l’accès micro/caméra.', 'error');
+                return null;
+            }
+            if (!localStream) localStream = new MediaStream();
+            const existing = kind === 'audio' ? localStream.getAudioTracks() : localStream.getVideoTracks();
+            if (existing.length > 0 && existing[0].readyState === 'live') return existing[0];
+            try {
+                const constraints = kind === 'audio'
+                    ? { audio: { echoCancellation: true, noiseSuppression: true } }
+                    : { video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 360 } } };
+                const tempStream = await navigator.mediaDevices.getUserMedia(constraints);
+                const newTrack = kind === 'audio' ? tempStream.getAudioTracks()[0] : tempStream.getVideoTracks()[0];
+                if (newTrack) {
+                    existing.forEach(t => { t.stop(); localStream.removeTrack(t); });
+                    localStream.addTrack(newTrack);
+                    return newTrack;
+                }
+            } catch (e) {
+                window.showToast(
+                    kind === 'audio'
+                        ? `Micro indisponible (${e.name || 'erreur'})`
+                        : `Caméra indisponible (${e.name || 'erreur'})`,
+                    'error'
+                );
+            }
+            return null;
+        }
+
+        function updateMediaButtons() {
+            const micIcon = document.getElementById('mic-icon');
+            const micBtn = document.getElementById('mic-btn');
+            if (micIcon && micBtn) {
+                micIcon.className = micEnabled ? 'fa-solid fa-microphone text-base' : 'fa-solid fa-microphone-slash text-base';
+                micBtn.classList.toggle('bg-emerald-500', micEnabled);
+                micBtn.classList.toggle('text-white', micEnabled);
+                micBtn.classList.toggle('hover:bg-emerald-600', micEnabled);
+                micBtn.classList.toggle('bg-[#075985]/10', !micEnabled);
+                micBtn.classList.toggle('text-[#075985]', !micEnabled);
+                micBtn.classList.toggle('hover:bg-[#075985]/20', !micEnabled);
+            }
+            const camIcon = document.getElementById('cam-icon');
+            const camBtn = document.getElementById('cam-btn');
+            if (camIcon && camBtn) {
+                camIcon.className = camEnabled ? 'fa-solid fa-video text-base' : 'fa-solid fa-video-slash text-base';
+                camBtn.classList.toggle('bg-emerald-500', camEnabled);
+                camBtn.classList.toggle('text-white', camEnabled);
+                camBtn.classList.toggle('hover:bg-emerald-600', camEnabled);
+                camBtn.classList.toggle('bg-[#075985]/10', !camEnabled);
+                camBtn.classList.toggle('text-[#075985]', !camEnabled);
+                camBtn.classList.toggle('hover:bg-[#075985]/20', !camEnabled);
+            }
+        }
+
+        const toggleMic = async (e) => {
+            if (e) { e.preventDefault(); e.stopPropagation(); }
+            if (!micEnabled) {
+                const track = await ensureTrack('audio');
+                if (!track) return;
+                track.enabled = true;
+                micEnabled = true;
+                startMicMeter();
+                window.showToast('Micro activé', 'success');
+            } else {
+                if (localStream) localStream.getAudioTracks().forEach(t => { t.enabled = false; });
+                micEnabled = false;
+                stopMicMeter();
+                window.showToast('Micro coupé', 'info');
+            }
+            updateMediaButtons();
+            updateLocalVideoElement();
+        };
+
+        const toggleCam = async (e) => {
+            if (e) { e.preventDefault(); e.stopPropagation(); }
+            if (!camEnabled) {
+                const track = await ensureTrack('video');
+                if (!track) return;
+                track.enabled = true;
+                camEnabled = true;
+                window.showToast('Caméra activée', 'success');
+            } else {
+                if (localStream) localStream.getVideoTracks().forEach(t => { t.enabled = false; });
+                camEnabled = false;
+                window.showToast('Caméra coupée', 'info');
+            }
+            updateMediaButtons();
+            updateLocalVideoElement();
+        };
+
+        function updateLocalVideoElement() {
+            const v = document.getElementById('local-video-el');
+            const avatar = document.getElementById('local-avatar-el');
+            const statusBadge = document.getElementById('local-mic-badge');
+            if (statusBadge) {
+                statusBadge.className = micEnabled
+                    ? 'fa-solid fa-microphone text-emerald-400 text-[10px]'
+                    : 'fa-solid fa-microphone-slash text-rose-400 text-[10px]';
+            }
+            if (!v || !avatar) return;
+            if (camEnabled && localStream && localStream.getVideoTracks().length > 0) {
+                if (v.srcObject !== localStream) v.srcObject = localStream;
+                v.className = 'w-full h-full object-cover';
+                avatar.className = 'hidden';
+            } else {
+                v.className = 'hidden';
+                avatar.className = 'flex flex-col items-center gap-1';
+            }
+        }
+
+        const toggleVideoStrip = (e) => {
+            if (e) { e.preventDefault(); e.stopPropagation(); }
+            isVideoStripCollapsed = !isVideoStripCollapsed;
+            document.getElementById('video-grid').classList.toggle('hidden', isVideoStripCollapsed);
+            document.getElementById('video-collapse-icon').className = isVideoStripCollapsed ? 'fa-solid fa-chevron-down text-xs' : 'fa-solid fa-chevron-up text-xs';
+            document.getElementById('toggle-video-strip-label').textContent = isVideoStripCollapsed ? 'Afficher' : 'Vidéo';
+        };
+
+        function renderParticipantsVideoGrid(participants = []) {
+            const grid = document.getElementById('video-grid');
+            if (!grid) return;
+            const myUid = currentUser ? currentUser.uid : null;
+            const others = participants.filter(p => !myUid || p.uid !== myUid);
+
+            const localTile = `
+                <div class="relative aspect-video rounded-2xl overflow-hidden bg-[#0c4a6e] flex items-center justify-center text-white shadow-inner">
+                    <video id="local-video-el" autoplay playsinline muted class="${camEnabled && localStream && localStream.getVideoTracks().length > 0 ? 'w-full h-full object-cover' : 'hidden'}"></video>
+                    <div id="local-avatar-el" class="${camEnabled && localStream && localStream.getVideoTracks().length > 0 ? 'hidden' : 'flex flex-col items-center gap-1'}">
+                        <div class="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center font-bold">${(playerName || '?').charAt(0).toUpperCase()}</div>
+                    </div>
+                    <span class="absolute bottom-1.5 left-1.5 flex items-center gap-1.5 text-[11px] font-bold bg-black/45 px-2 py-0.5 rounded-lg">
+                        <i id="local-mic-badge" class="fa-solid ${micEnabled ? 'fa-microphone text-emerald-400' : 'fa-microphone-slash text-rose-400'} text-[10px]"></i>
+                        ${playerName} (vous)
+                    </span>
+                </div>`;
+            const otherTiles = others.map(p => `
+                <div class="relative aspect-video rounded-2xl overflow-hidden bg-[#168aad] flex items-center justify-center text-white shadow-inner">
+                    <div class="flex flex-col items-center gap-1">
+                        <div class="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center font-bold">${(p.name || '?').charAt(0).toUpperCase()}</div>
+                    </div>
+                    <span class="absolute bottom-1.5 left-1.5 text-[11px] font-bold bg-black/45 px-2 py-0.5 rounded-lg">${p.name || 'Participant'}</span>
+                </div>`).join('');
+
+            grid.innerHTML = localTile + otherTiles;
+            updateLocalVideoElement();
+        }
+
+        // TABLEAU BLANC
+        let wbOpen = false, wbDrawing = false, wbColor = '#075985', wbSize = 4, wbEraser = false, wbLastPoint = null, wbCanvas = null, wbCtx = null;
+
+        function initWhiteboard() {
+            wbCanvas = document.getElementById('whiteboard-canvas');
+            if (!wbCanvas) return;
+            wbCtx = wbCanvas.getContext('2d');
+            resizeWhiteboard();
+            const getPos = (e) => {
+                const rect = wbCanvas.getBoundingClientRect();
+                const cx = e.touches ? e.touches[0].clientX : e.clientX;
+                const cy = e.touches ? e.touches[0].clientY : e.clientY;
+                return { x: (cx - rect.left) / rect.width, y: (cy - rect.top) / rect.height };
+            };
+            const startDraw = (e) => { e.preventDefault(); wbDrawing = true; wbLastPoint = getPos(e); };
+            const moveDraw = (e) => {
+                if (!wbDrawing || !wbLastPoint) return;
+                e.preventDefault();
+                const pt = getPos(e);
+                const stroke = { x1: wbLastPoint.x, y1: wbLastPoint.y, x2: pt.x, y2: pt.y, color: wbEraser ? '#ffffff' : wbColor, size: wbEraser ? wbSize * 3 : wbSize, createdAt: Date.now() };
+                drawStrokeOnCanvas(stroke);
+                if (db && currentUser) addDoc(roomCollection('whiteboard'), stroke).catch(() => {});
+                wbLastPoint = pt;
+            };
+            const endDraw = () => { wbDrawing = false; wbLastPoint = null; };
+            wbCanvas.addEventListener('mousedown', startDraw);
+            wbCanvas.addEventListener('mousemove', moveDraw);
+            window.addEventListener('mouseup', endDraw);
+            wbCanvas.addEventListener('touchstart', startDraw, { passive: false });
+            wbCanvas.addEventListener('touchmove', moveDraw, { passive: false });
+            window.addEventListener('touchend', endDraw);
+            window.addEventListener('resize', resizeWhiteboard);
+        }
+
+        function resizeWhiteboard() {
+            if (!wbCanvas) return;
+            const rect = wbCanvas.parentElement.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) return;
+            const snap = wbCanvas.toDataURL();
+            wbCanvas.width = rect.width;
+            wbCanvas.height = rect.height;
+            const img = new Image();
+            img.onload = () => wbCtx.drawImage(img, 0, 0, wbCanvas.width, wbCanvas.height);
+            img.src = snap;
+        }
+        function drawStrokeOnCanvas(s) {
+            if (!wbCtx || !wbCanvas) return;
+            wbCtx.save();
+            wbCtx.strokeStyle = s.color;
+            wbCtx.lineWidth = s.size;
+            wbCtx.lineCap = 'round';
+            wbCtx.lineJoin = 'round';
+            wbCtx.beginPath();
+            wbCtx.moveTo(s.x1 * wbCanvas.width, s.y1 * wbCanvas.height);
+            wbCtx.lineTo(s.x2 * wbCanvas.width, s.y2 * wbCanvas.height);
+            wbCtx.stroke();
+            wbCtx.restore();
+        }
+        window.toggleWhiteboard = () => {
+            wbOpen = !wbOpen;
+            document.getElementById('whiteboard-section').classList.toggle('hidden', !wbOpen);
+            if (wbOpen) { if (!wbCanvas) initWhiteboard(); else setTimeout(resizeWhiteboard, 50); }
+        };
+        window.setBrushColor = (color) => {
+            wbColor = color; wbEraser = false;
+            document.getElementById('eraser-btn').classList.remove('bg-[#075985]', 'text-white');
+            document.getElementById('eraser-btn').classList.add('bg-slate-100', 'text-slate-700');
+        };
+        window.setBrushSize = (size) => { wbSize = Number(size) || 4; };
+        window.toggleEraser = () => {
+            wbEraser = !wbEraser;
+            const btn = document.getElementById('eraser-btn');
+            btn.classList.toggle('bg-[#075985]', wbEraser); btn.classList.toggle('text-white', wbEraser);
+            btn.classList.toggle('bg-slate-100', !wbEraser); btn.classList.toggle('text-slate-700', !wbEraser);
+        };
+        window.clearWhiteboard = async () => {
+            if (wbCtx && wbCanvas) wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
+            if (db && currentUser) {
+                await addDoc(roomCollection('whiteboard'), { type: 'clear', createdAt: Date.now() }).catch(() => {});
+                await logAction('a effacé le tableau blanc.');
+            }
+            window.showToast('Tableau blanc effacé', 'info');
+        };
+
+        document.getElementById('join-room-btn').addEventListener('click', () => joinRoom(false));
+        document.getElementById('leave-room-btn').addEventListener('click', leaveRoom);
+        document.getElementById('copy-code-btn').addEventListener('click', copyInviteLink);
+        document.getElementById('lock-room-btn').addEventListener('click', toggleRoomLock);
+        document.getElementById('mic-btn').addEventListener('click', toggleMic);
+        document.getElementById('cam-btn').addEventListener('click', toggleCam);
+        document.getElementById('test-av-btn').addEventListener('click', async () => {
+            const aTrack = await ensureTrack('audio');
+            const vTrack = await ensureTrack('video');
+            if (aTrack) { aTrack.enabled = true; micEnabled = true; startMicMeter(); }
+            if (vTrack) { vTrack.enabled = true; camEnabled = true; }
+            updateMediaButtons();
+            updateLocalVideoElement();
+            if (aTrack && vTrack) window.showToast('Test réussi : micro et caméra actifs !', 'success');
+        });
+        document.getElementById('toggle-video-strip-btn').addEventListener('click', toggleVideoStrip);
+        document.getElementById('video-collapse-btn').addEventListener('click', toggleVideoStrip);
+        document.getElementById('toggle-whiteboard-btn').addEventListener('click', () => window.toggleWhiteboard());
+        document.getElementById('toggle-sidebar-mobile').addEventListener('click', () => {
+            document.getElementById('sidebar-panel').classList.toggle('hidden');
+            document.getElementById('sidebar-panel').classList.toggle('flex');
+        });
+        document.getElementById('chat-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const input = document.getElementById('chat-input');
+            const text = input.value.trim();
+            if (!text) return;
+            input.value = '';
+            const msg = { name: playerName, text, createdAt: Date.now() };
+            if (db && currentUser) {
+                try { await addDoc(roomCollection('chat'), msg); } catch (err) {}
+            } else {
+                const box = document.getElementById('chat-messages');
+                const div = document.createElement('div');
+                div.className = 'p-2.5 rounded-2xl bg-[#eaf7f8] text-slate-800';
+                div.innerHTML = `<div class="text-[11px] font-bold text-[#075985]">${playerName}</div><div>${text}</div>`;
+                box.appendChild(div);
+                box.scrollTop = box.scrollHeight;
+            }
+        });
+
+        if (wasConnected && savedName && savedRoom) {
+            joinRoom(true);
+        }
+    </script>
+</body>
+</html>
