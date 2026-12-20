@@ -516,11 +516,22 @@
         const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
         const urlRoom = (hashParams.get('salle') || '').toUpperCase();
         const urlEtab = hashParams.get('etab') || '';
-        const savedName = hashParams.get('nom') || localStorage.getItem('guick_player_name') || '';
-        const rawSavedRoom = urlRoom || localStorage.getItem('guick_room_code') || '';
+        const closedByHost = hashParams.get('closed') === '1' || sessionStorage.getItem('guick_closed_by_host') === '1';
+        if (closedByHost) {
+            localStorage.removeItem('guick_player_name');
+            localStorage.removeItem('guick_room_code');
+            localStorage.removeItem('guick_etab_name');
+            localStorage.removeItem('guick_connected');
+            sessionStorage.removeItem('guick_closed_by_host');
+            if (window.location.hash) {
+                history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+            }
+        }
+        const savedName = closedByHost ? '' : (hashParams.get('nom') || localStorage.getItem('guick_player_name') || '');
+        const rawSavedRoom = closedByHost ? '' : (urlRoom || localStorage.getItem('guick_room_code') || '');
         const isUrlRoomAuthorized = !urlRoom || Boolean(ALLOWED_ROOMS[urlRoom]);
         const savedRoom = ALLOWED_ROOMS[rawSavedRoom] ? rawSavedRoom : '';
-        const wasConnected = (hashParams.get('ok') === '1' || localStorage.getItem('guick_connected') === '1') && Boolean(savedRoom);
+        const wasConnected = !closedByHost && (hashParams.get('ok') === '1' || localStorage.getItem('guick_connected') === '1') && Boolean(savedRoom);
         etabName = savedRoom ? resolveEtabName(savedRoom, urlEtab) : 'Salle collaborative • ODD 6 & ODD 14';
 
         if (savedName && savedRoom) document.getElementById('player-name-input').value = savedName;
@@ -564,6 +575,7 @@
             localStorage.removeItem('guick_etab_name');
             localStorage.removeItem('guick_connected');
             localStorage.removeItem('guick_player_name');
+            sessionStorage.setItem('guick_closed_by_host', '1');
             roomCode = '';
             etabName = 'Salle collaborative • ODD 6 & ODD 14';
             const nameInput = document.getElementById('player-name-input');
