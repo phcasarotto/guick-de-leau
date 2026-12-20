@@ -96,7 +96,7 @@
 
                 <!-- Centre : Contrôles Audio/Vidéo + Outils -->
                 <div class="flex items-center gap-1.5 sm:gap-2">
-                    <span class="hidden sm:inline-flex items-center gap-1.5 bg-white/10 px-3 py-1 rounded-full text-xs font-semibold text-cyan-100">
+                    <span id="sync-status-badge" class="hidden sm:inline-flex items-center gap-1.5 bg-white/10 px-3 py-1 rounded-full text-xs font-semibold text-cyan-100">
                         <i class="fa-solid fa-droplet text-cyan-300"></i>
                         ODD 6 &amp; ODD 14
                     </span>
@@ -105,7 +105,7 @@
                 <!-- Droite : Participants + Quitter -->
                 <div class="flex items-center gap-2">
                     <span class="hidden md:inline-flex items-center gap-1.5 bg-white/10 px-2.5 py-1 rounded-full text-xs font-bold">
-                        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                        <span id="participants-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
                         <span id="participants-count">1</span>
                     </span>
                     <button type="button" id="toggle-sidebar-mobile" title="Ouvrir le chat"
@@ -391,10 +391,20 @@
 
         let appId = typeof __app_id !== 'undefined' ? __app_id : 'guick-eau-app';
         let db = null, auth = null, currentUser = null;
+        let clientSessionId = sessionStorage.getItem('guick_session_id');
+        if (!clientSessionId) {
+            clientSessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+            sessionStorage.setItem('guick_session_id', clientSessionId);
+        }
         let roomCode = '';
         let etabName = 'Salle collaborative • ODD 6 & ODD 14';
         let playerName = 'Participant';
         let roomLocked = false;
+        let firestoreSyncActive = false;
+        let heartbeatTimer = null;
+        let broadcastChannel = null;
+        let localPeers = new Map();
+        let remoteParticipants = new Map();
         let localStream = null, micEnabled = false, camEnabled = false, isVideoStripCollapsed = false;
         let unsubscribers = [];
 
@@ -440,6 +450,17 @@
         } else {
             modeIndicator.textContent = '🟡 Mode local (ajoutez votre firebaseConfig pour le multijoueur sur GitHub)';
         }
+
+        const setSyncBadge = (state, label) => {
+            const badge = document.getElementById('sync-status-badge');
+            const dot = document.getElementById('participants-dot');
+            if (badge) {
+                badge.innerHTML = `<i class="fa-solid ${state === 'ok' ? 'fa-circle-check text-emerald-300' : 'fa-triangle-exclamation text-amber-300'}"></i> ${label}`;
+            }
+            if (dot) {
+                dot.className = `w-2 h-2 rounded-full ${state === 'ok' ? 'bg-emerald-400' : 'bg-amber-400'}`;
+            }
+        };
 
         const roomCollection = (name) => collection(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}_${name}`);
         const gameDocRef = () => doc(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}_state`, 'game');
@@ -535,6 +556,87 @@
             btn.classList.toggle('bg-white/15', !roomLocked);
         };
 
+        const getParticipantDocId = () => currentUser ? `${currentUser.uid}_${clientSessionId}` : clientSessionId;
+
+        const publishPresence = async (leaving = false) => {
+            const payload = {
+                uid: getParticipantDocId(),
+                authUid: currentUser ? currentUser.uid : null,
+                sessionId: clientSessionId,
+                name: playerName,
+                joinedAt: Date.now(),
+                lastSeen: Date.now(),
+                leaving
+            };
+            if (broadcastChannel) {
+                try {
+                    broadcastChannel.postMessage({ type: leaving ? 'leave' : 'presence', roomCode, peer: payload });
+                } catch (e) {}
+            }
+            if (db && currentUser && firestoreSyncActive) {
+                try {
+                    if (leaving) {
+                        await deleteDoc(doc(roomCollection('participants'), getParticipantDocId()));
+                    } else {
+                        await setDoc(doc(roomCollection('participants'), getParticipantDocId()), payload, { merge: true });
+                    }
+                } catch (e) {}
+            }
+        };
+
+        const refreshMergedParticipants = () => {
+            const now = Date.now();
+            const merged = new Map();
+
+            remoteParticipants.forEach((p, key) => {
+                if (!p || p.leaving) return;
+                if (now - (p.lastSeen || p.joinedAt || 0) <= 120000) {
+                    merged.set(key, p);
+                }
+            });
+
+            localPeers.forEach((p, key) => {
+                if (!p || p.leaving) return;
+                if (now - (p.lastSeen || p.joinedAt || 0) <= 30000) {
+                    merged.set(key, p);
+                }
+            });
+
+            const myId = getParticipantDocId();
+            merged.set(myId, {
+                uid: myId,
+                sessionId: clientSessionId,
+                name: playerName,
+                joinedAt: now,
+                lastSeen: now
+            });
+
+            const list = Array.from(merged.values()).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+            const countEl = document.getElementById('participants-count');
+            if (countEl) countEl.textContent = list.length;
+            renderParticipantsVideoGrid(list);
+        };
+
+        const setupBroadcastChannel = () => {
+            if (broadcastChannel) {
+                broadcastChannel.close();
+                broadcastChannel = null;
+            }
+            if (typeof BroadcastChannel === 'undefined') return;
+            broadcastChannel = new BroadcastChannel(`guick_room_${roomCode}`);
+            broadcastChannel.onmessage = (event) => {
+                const msg = event.data;
+                if (!msg || msg.roomCode !== roomCode || !msg.peer) return;
+                if (msg.peer.sessionId === clientSessionId) return;
+                if (msg.type === 'leave') {
+                    localPeers.delete(msg.peer.uid);
+                } else {
+                    localPeers.set(msg.peer.uid, msg.peer);
+                }
+                refreshMergedParticipants();
+            };
+        };
+
         const joinRoom = async (silent = false) => {
             const nameVal = document.getElementById('player-name-input').value.trim();
             const rawCodeVal = document.getElementById('room-code-input').value.trim() || roomCode;
@@ -555,7 +657,13 @@
             document.getElementById('app-screen').classList.remove('hidden');
             document.getElementById('app-screen').classList.add('flex');
 
-            renderParticipantsVideoGrid([]);
+            remoteParticipants.clear();
+            localPeers.clear();
+            setupBroadcastChannel();
+            refreshMergedParticipants();
+
+            firestoreSyncActive = false;
+            setSyncBadge('warn', 'Connexion...');
 
             if (db && auth) {
                 try {
@@ -565,25 +673,41 @@
                         await signInAnonymously(auth);
                     }
                     currentUser = auth.currentUser;
-                    await setDoc(doc(roomCollection('participants'), currentUser.uid), {
-                        uid: currentUser.uid, name: playerName, joinedAt: Date.now()
-                    });
+                    firestoreSyncActive = true;
+                    setSyncBadge('ok', 'Synchro active');
+                    await publishPresence(false);
                     subscribeRoom();
+                    if (heartbeatTimer) clearInterval(heartbeatTimer);
+                    heartbeatTimer = setInterval(() => {
+                        publishPresence(false);
+                        refreshMergedParticipants();
+                    }, 20000);
                     if (!silent) await logAction('a rejoint la salle.');
                 } catch (e) {
-                    console.warn('Auth Firebase impossible, mode local actif.', e);
+                    console.warn('Auth/Firestore impossible, synchro locale active.', e);
+                    firestoreSyncActive = false;
+                    setSyncBadge('warn', 'Mode local / Auth à vérifier');
+                    if (!silent) {
+                        window.showToast('Firebase Auth/Firestore non actif : activez Connexion Anonyme + Firestore dans Firebase Console.', 'warn');
+                    }
                 }
+            } else {
+                setSyncBadge('warn', 'Mode local');
             }
+
+            await publishPresence(false);
             if (!silent) window.showToast(`Bienvenue dans la salle ${roomCode} (${etabName}) !`, 'success');
         };
 
         const leaveRoom = async () => {
             persistSession(false);
-            if (db && currentUser) {
-                try { await deleteDoc(doc(roomCollection('participants'), currentUser.uid)); } catch (e) {}
-            }
+            if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+            await publishPresence(true);
             unsubscribers.forEach(u => u && u());
             unsubscribers = [];
+            if (broadcastChannel) { broadcastChannel.close(); broadcastChannel = null; }
+            firestoreSyncActive = false;
+            currentUser = null;
             if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
             micEnabled = false; camEnabled = false;
             stopMicMeter();
@@ -608,7 +732,7 @@
         const toggleRoomLock = async () => {
             roomLocked = !roomLocked;
             updateLockUI();
-            if (db && currentUser) {
+            if (db && currentUser && firestoreSyncActive) {
                 try { await setDoc(metaDocRef(), { locked: roomLocked, updatedAt: Date.now() }, { merge: true }); } catch (e) {}
             }
             await logAction(roomLocked ? 'a verrouillé la salle.' : 'a déverrouillé la salle.');
@@ -617,18 +741,34 @@
 
         function subscribeRoom() {
             if (!db || !currentUser) return;
+            let warnedFirestoreError = false;
+            const handleSyncError = (err) => {
+                console.error('Firestore onSnapshot error:', err);
+                firestoreSyncActive = false;
+                setSyncBadge('warn', 'Règles Firestore');
+                if (!warnedFirestoreError) {
+                    warnedFirestoreError = true;
+                    window.showToast('Synchronisation Firestore bloquée (vérifiez Authentication Anonyme & Règles Firestore).', 'error');
+                }
+            };
+
             unsubscribers.push(onSnapshot(metaDocRef(), (snap) => {
                 if (snap.exists()) { roomLocked = Boolean(snap.data().locked); updateLockUI(); }
-            }));
+            }, handleSyncError));
+
             unsubscribers.push(onSnapshot(roomCollection('participants'), (snap) => {
-                const list = snap.docs.map(d => d.data()).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
-                const countEl = document.getElementById('participants-count');
-                if (countEl) countEl.textContent = list.length;
-                renderParticipantsVideoGrid(list);
-            }));
+                remoteParticipants.clear();
+                snap.docs.forEach(d => {
+                    const data = d.data();
+                    if (data) remoteParticipants.set(d.id, { ...data, uid: data.uid || d.id });
+                });
+                refreshMergedParticipants();
+            }, handleSyncError));
+
             unsubscribers.push(onSnapshot(gameDocRef(), (snap) => {
                 if (snap.exists()) { gameState = snap.data(); renderGame(); }
-            }));
+            }, handleSyncError));
+
             unsubscribers.push(onSnapshot(roomCollection('chat'), (snap) => {
                 const msgs = snap.docs.map(d => d.data()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
                 const box = document.getElementById('chat-messages');
@@ -636,13 +776,15 @@
                     ? msgs.map(m => `<div class="p-2.5 rounded-2xl bg-[#eaf7f8] text-slate-800"><div class="text-[11px] font-bold text-[#075985]">${m.name}</div><div>${m.text}</div></div>`).join('')
                     : '<p class="text-xs text-slate-400 text-center py-4">Bienvenue dans le chat de la classe !</p>';
                 box.scrollTop = box.scrollHeight;
-            }));
+            }, handleSyncError));
+
             unsubscribers.push(onSnapshot(roomCollection('logs'), (snap) => {
                 const logs = snap.docs.map(d => d.data()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
                 document.getElementById('logs-container').innerHTML = logs.length
                     ? logs.map(l => `<div class="p-2 rounded-xl bg-slate-50 border border-slate-100"><span class="font-bold text-[#075985]">${l.name}</span> ${l.text}</div>`).join('')
                     : '<p class="text-slate-400 text-center py-4">Aucune action récente.</p>';
-            }));
+            }, handleSyncError));
+
             unsubscribers.push(onSnapshot(roomCollection('whiteboard'), (snap) => {
                 snap.docChanges().forEach(change => {
                     if (change.type === 'added') {
@@ -655,19 +797,19 @@
                         }
                     }
                 });
-            }));
+            }, handleSyncError));
         }
 
         async function saveGameState() {
             renderGame();
-            if (db && currentUser) {
+            if (db && currentUser && firestoreSyncActive) {
                 try { await setDoc(gameDocRef(), gameState); } catch (e) {}
             }
         }
 
         async function logAction(text) {
             const entry = { name: playerName, text, createdAt: Date.now() };
-            if (db && currentUser) {
+            if (db && currentUser && firestoreSyncActive) {
                 try { await addDoc(roomCollection('logs'), entry); } catch (e) {}
             } else {
                 const box = document.getElementById('logs-container');
@@ -920,8 +1062,8 @@
         function renderParticipantsVideoGrid(participants = []) {
             const grid = document.getElementById('video-grid');
             if (!grid) return;
-            const myUid = currentUser ? currentUser.uid : null;
-            const others = participants.filter(p => !myUid || p.uid !== myUid);
+            const myId = getParticipantDocId();
+            const others = participants.filter(p => (p.sessionId || p.uid) !== clientSessionId && p.uid !== myId);
 
             const localTile = `
                 <div class="relative aspect-video rounded-2xl overflow-hidden bg-[#0c4a6e] flex items-center justify-center text-white shadow-inner">
@@ -967,7 +1109,7 @@
                 const pt = getPos(e);
                 const stroke = { x1: wbLastPoint.x, y1: wbLastPoint.y, x2: pt.x, y2: pt.y, color: wbEraser ? '#ffffff' : wbColor, size: wbEraser ? wbSize * 3 : wbSize, createdAt: Date.now() };
                 drawStrokeOnCanvas(stroke);
-                if (db && currentUser) addDoc(roomCollection('whiteboard'), stroke).catch(() => {});
+                if (db && currentUser && firestoreSyncActive) addDoc(roomCollection('whiteboard'), stroke).catch(() => {});
                 wbLastPoint = pt;
             };
             const endDraw = () => { wbDrawing = false; wbLastPoint = null; };
@@ -1023,7 +1165,7 @@
         };
         window.clearWhiteboard = async () => {
             if (wbCtx && wbCanvas) wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
-            if (db && currentUser) {
+            if (db && currentUser && firestoreSyncActive) {
                 await addDoc(roomCollection('whiteboard'), { type: 'clear', createdAt: Date.now() }).catch(() => {});
                 await logAction('a effacé le tableau blanc.');
             }
@@ -1059,7 +1201,7 @@
             if (!text) return;
             input.value = '';
             const msg = { name: playerName, text, createdAt: Date.now() };
-            if (db && currentUser) {
+            if (db && currentUser && firestoreSyncActive) {
                 try { await addDoc(roomCollection('chat'), msg); } catch (err) {}
             } else {
                 const box = document.getElementById('chat-messages');
@@ -1068,6 +1210,16 @@
                 div.innerHTML = `<div class="text-[11px] font-bold text-[#075985]">${playerName}</div><div>${text}</div>`;
                 box.appendChild(div);
                 box.scrollTop = box.scrollHeight;
+            }
+        });
+
+        window.addEventListener('pagehide', () => {
+            if (roomCode) publishPresence(true);
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && roomCode) {
+                publishPresence(false);
+                refreshMergedParticipants();
             }
         });
 
