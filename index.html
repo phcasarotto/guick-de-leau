@@ -407,6 +407,9 @@
         let localStream = null, micEnabled = false, camEnabled = false, isVideoStripCollapsed = false;
         let unsubscribers = [];
         let lastSeenBuzzAt = 0;
+        let lastWbClearAt = 0;
+        let seenWbIds = new Set();
+        let seenChatIds = new Set();
         let peerConnections = new Map();
         let remoteStreams = new Map();
         const rtcConfig = {
@@ -641,7 +644,30 @@
                     if (msg.buzz.sessionId !== clientSessionId && msg.buzz.at > lastSeenBuzzAt) {
                         lastSeenBuzzAt = msg.buzz.at;
                         window.showToast(`✋ ${msg.buzz.name} a levé la main !`, 'warn');
+                        appendLogItem(msg.buzz.name, 'a buzzé / levé la main !');
                     }
+                    return;
+                }
+                if (msg.type === 'game' && msg.state && msg.senderId !== clientSessionId) {
+                    gameState = msg.state;
+                    renderGame();
+                    return;
+                }
+                if (msg.type === 'chat' && msg.message && msg.senderId !== clientSessionId) {
+                    appendChatMessage(msg.message);
+                    return;
+                }
+                if (msg.type === 'wb_stroke' && msg.stroke && msg.senderId !== clientSessionId) {
+                    if (!wbCanvas) initWhiteboard();
+                    drawStrokeOnCanvas(msg.stroke);
+                    return;
+                }
+                if (msg.type === 'wb_clear' && msg.senderId !== clientSessionId) {
+                    if (wbCtx && wbCanvas) wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
+                    return;
+                }
+                if (msg.type === 'log' && msg.entry && msg.senderId !== clientSessionId) {
+                    appendLogItem(msg.entry.name, msg.entry.text);
                     return;
                 }
                 if (!msg.peer || msg.peer.sessionId === clientSessionId) return;
@@ -791,10 +817,12 @@
                     const data = snap.data();
                     roomLocked = Boolean(data.locked);
                     updateLockUI();
-                    if (data.lastBuzz && data.lastBuzz.at && data.lastBuzz.at > lastSeenBuzzAt) {
-                        lastSeenBuzzAt = data.lastBuzz.at;
-                        if (data.lastBuzz.sessionId !== clientSessionId) {
-                            window.showToast(`✋ ${data.lastBuzz.name} a levé la main !`, 'warn');
+                    const buzz = data.lastBuzz;
+                    if (buzz && typeof buzz.at === 'number' && buzz.at > lastSeenBuzzAt) {
+                        lastSeenBuzzAt = buzz.at;
+                        if (buzz.sessionId !== clientSessionId) {
+                            window.showToast(`✋ ${buzz.name || 'Un participant'} a levé la main !`, 'warn');
+                            appendLogItem(buzz.name || 'Participant', 'a buzzé / levé la main !');
                         }
                     }
                 }
@@ -824,92 +852,149 @@
             unsubscribers.push(onSnapshot(gameDocRef(), (snap) => {
                 if (!snap.exists()) return;
                 const data = snap.data();
-                if (data && data.phase) {
-                    gameState = {
-                        phase: data.phase || 'home',
-                        deck: Array.isArray(data.deck) ? data.deck : [],
-                        idx: typeof data.idx === 'number' ? data.idx : 0,
-                        teams: Array.isArray(data.teams) ? data.teams : [],
-                        currentTeam: typeof data.currentTeam === 'number' ? data.currentTeam : 0,
-                        hintShown: Boolean(data.hintShown),
-                        answerShown: Boolean(data.answerShown),
-                        earned: Boolean(data.earned)
-                    };
-                    renderGame();
+                if (!data || !data.phase) return;
+                if (data.updatedBy === clientSessionId && gameState.phase === data.phase && gameState.idx === data.idx && gameState.earned === Boolean(data.earned) && gameState.hintShown === Boolean(data.hintShown) && gameState.answerShown === Boolean(data.answerShown)) {
+                    return;
                 }
+                gameState = {
+                    phase: data.phase || 'home',
+                    deck: Array.isArray(data.deck) ? data.deck : [],
+                    idx: typeof data.idx === 'number' ? data.idx : 0,
+                    teams: Array.isArray(data.teams) ? data.teams : [],
+                    currentTeam: typeof data.currentTeam === 'number' ? data.currentTeam : 0,
+                    hintShown: Boolean(data.hintShown),
+                    answerShown: Boolean(data.answerShown),
+                    earned: Boolean(data.earned)
+                };
+                renderGame();
             }, handleSyncError));
 
             // Synchronisation temps réel du chat
             unsubscribers.push(onSnapshot(roomCollection('chat'), (snap) => {
-                const box = document.getElementById('chat-messages');
-                if (!box) return;
-                const msgs = snap.docs
-                    .map(d => d.data())
-                    .filter(Boolean)
-                    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-                if (!msgs.length) {
-                    box.innerHTML = '<p class="text-xs text-slate-400 text-center py-4">Bienvenue dans le chat de la classe !</p>';
-                    return;
-                }
-                box.innerHTML = msgs.map(m => `
-                    <div class="p-2.5 rounded-2xl ${m.name === playerName ? 'bg-[#075985]/10' : 'bg-[#eaf7f8]'} text-slate-800">
-                        <div class="text-[11px] font-bold text-[#075985]">${m.name || 'Participant'}</div>
-                        <div>${m.text || ''}</div>
-                    </div>`).join('');
-                box.scrollTop = box.scrollHeight;
+                const msgs = [];
+                snap.docs.forEach(d => {
+                    const data = d.data();
+                    if (!data) return;
+                    msgs.push({ id: d.id, ...data });
+                });
+                msgs.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+                renderChatMessages(msgs);
             }, handleSyncError));
 
             // Synchronisation temps réel du journal d'activité
             unsubscribers.push(onSnapshot(roomCollection('logs'), (snap) => {
-                const box = document.getElementById('logs-container');
-                if (!box) return;
                 const logs = snap.docs
                     .map(d => d.data())
                     .filter(Boolean)
                     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
                     .slice(0, 50);
-                if (!logs.length) {
-                    box.innerHTML = '<p class="text-slate-400 text-center py-4">Aucune action récente.</p>';
-                    return;
-                }
-                box.innerHTML = logs.map(l => `
-                    <div class="p-2 rounded-xl bg-slate-50 border border-slate-100">
-                        <span class="font-bold text-[#075985]">${l.name || 'Participant'}</span> ${l.text || ''}
-                    </div>`).join('');
+                renderLogs(logs);
             }, handleSyncError));
 
             // Synchronisation temps réel du tableau blanc
             unsubscribers.push(onSnapshot(roomCollection('whiteboard'), (snap) => {
-                snap.docChanges().forEach(change => {
-                    if (change.type !== 'added') return;
-                    const s = change.doc.data();
-                    if (!s) return;
-                    if (s.type === 'clear') {
-                        if (wbCtx && wbCanvas) wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
-                    } else if (typeof s.x1 === 'number' && typeof s.y1 === 'number') {
+                const docs = snap.docs
+                    .map(d => ({ id: d.id, ...d.data() }))
+                    .filter(Boolean)
+                    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+                const clears = docs.filter(d => d.type === 'clear');
+                const latestClear = clears.length ? clears[clears.length - 1] : null;
+                if (latestClear && (latestClear.createdAt || 0) > lastWbClearAt) {
+                    lastWbClearAt = latestClear.createdAt || Date.now();
+                    if (wbCtx && wbCanvas) wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
+                }
+
+                docs.forEach(s => {
+                    if (s.type === 'clear') return;
+                    if ((s.createdAt || 0) <= lastWbClearAt) return;
+                    if (seenWbIds.has(s.id)) return;
+                    seenWbIds.add(s.id);
+                    if (typeof s.x1 === 'number' && typeof s.y1 === 'number') {
+                        if (!wbCanvas && wbOpen) initWhiteboard();
                         drawStrokeOnCanvas(s);
                     }
                 });
             }, handleSyncError));
         }
 
+        function renderChatMessages(msgs) {
+            const box = document.getElementById('chat-messages');
+            if (!box) return;
+            if (!msgs.length) {
+                box.innerHTML = '<p class="text-xs text-slate-400 text-center py-4">Bienvenue dans le chat de la classe !</p>';
+                return;
+            }
+            box.innerHTML = msgs.map(m => `
+                <div class="p-2.5 rounded-2xl ${m.senderId === clientSessionId || m.name === playerName ? 'bg-[#075985]/10' : 'bg-[#eaf7f8]'} text-slate-800">
+                    <div class="text-[11px] font-bold text-[#075985]">${m.name || 'Participant'}</div>
+                    <div>${m.text || ''}</div>
+                </div>`).join('');
+            box.scrollTop = box.scrollHeight;
+        }
+
+        function appendChatMessage(m) {
+            const key = m.id || `${m.senderId || ''}_${m.createdAt || Date.now()}_${m.text || ''}`;
+            if (seenChatIds.has(key)) return;
+            seenChatIds.add(key);
+            const box = document.getElementById('chat-messages');
+            if (!box) return;
+            if (box.querySelector('p.text-slate-400')) box.innerHTML = '';
+            const div = document.createElement('div');
+            div.className = `p-2.5 rounded-2xl ${m.senderId === clientSessionId ? 'bg-[#075985]/10' : 'bg-[#eaf7f8]'} text-slate-800`;
+            div.innerHTML = `<div class="text-[11px] font-bold text-[#075985]">${m.name || 'Participant'}</div><div>${m.text || ''}</div>`;
+            box.appendChild(div);
+            box.scrollTop = box.scrollHeight;
+        }
+
+        function renderLogs(logs) {
+            const box = document.getElementById('logs-container');
+            if (!box) return;
+            if (!logs.length) {
+                box.innerHTML = '<p class="text-slate-400 text-center py-4">Aucune action récente.</p>';
+                return;
+            }
+            box.innerHTML = logs.map(l => `
+                <div class="p-2 rounded-xl bg-slate-50 border border-slate-100">
+                    <span class="font-bold text-[#075985]">${l.name || 'Participant'}</span> ${l.text || ''}
+                </div>`).join('');
+        }
+
+        function appendLogItem(name, text) {
+            const box = document.getElementById('logs-container');
+            if (!box) return;
+            if (box.querySelector('p.text-slate-400')) box.innerHTML = '';
+            const p = document.createElement('div');
+            p.className = 'p-2 rounded-xl bg-slate-50 border border-slate-100';
+            p.innerHTML = `<span class="font-bold text-[#075985]">${name}</span> ${text}`;
+            box.prepend(p);
+        }
+
         async function saveGameState() {
             renderGame();
+            if (broadcastChannel) {
+                try {
+                    broadcastChannel.postMessage({ type: 'game', roomCode, senderId: clientSessionId, state: gameState });
+                } catch (e) {}
+            }
             if (db && currentUser && firestoreSyncActive) {
-                try { await setDoc(gameDocRef(), gameState); } catch (e) {}
+                try {
+                    await setDoc(gameDocRef(), { ...gameState, updatedBy: clientSessionId, updatedAt: Date.now() });
+                } catch (e) {
+                    console.error('Erreur saveGameState:', e);
+                }
             }
         }
 
         async function logAction(text) {
-            const entry = { name: playerName, text, createdAt: Date.now() };
+            const entry = { name: playerName, senderId: clientSessionId, text, createdAt: Date.now() };
+            if (broadcastChannel) {
+                try { broadcastChannel.postMessage({ type: 'log', roomCode, senderId: clientSessionId, entry }); } catch (e) {}
+            }
             if (db && currentUser && firestoreSyncActive) {
                 try { await addDoc(roomCollection('logs'), entry); } catch (e) {}
             } else {
-                const box = document.getElementById('logs-container');
-                const p = document.createElement('div');
-                p.className = 'p-2 rounded-xl bg-slate-50 border border-slate-100';
-                p.innerHTML = `<span class="font-bold text-[#075985]">${playerName}</span> ${text}`;
-                box.prepend(p);
+                appendLogItem(playerName, text);
             }
         }
 
@@ -953,9 +1038,10 @@
             }
             if (db && currentUser && firestoreSyncActive) {
                 try {
-                    await setDoc(metaDocRef(), { lastBuzz: buzzData }, { merge: true });
+                    await setDoc(metaDocRef(), { lastBuzz: buzzData, updatedAt: now }, { merge: true });
                 } catch (e) {
                     console.error('Erreur buzz Firestore:', e);
+                    window.showToast('Main levée locale (vérifiez les règles Firestore).', 'warn');
                 }
             }
             await logAction('a buzzé / levé la main !');
@@ -1320,9 +1406,14 @@
                 if (!wbDrawing || !wbLastPoint) return;
                 e.preventDefault();
                 const pt = getPos(e);
-                const stroke = { x1: wbLastPoint.x, y1: wbLastPoint.y, x2: pt.x, y2: pt.y, color: wbEraser ? '#ffffff' : wbColor, size: wbEraser ? wbSize * 3 : wbSize, createdAt: Date.now() };
+                const stroke = { x1: wbLastPoint.x, y1: wbLastPoint.y, x2: pt.x, y2: pt.y, color: wbEraser ? '#ffffff' : wbColor, size: wbEraser ? wbSize * 3 : wbSize, senderId: clientSessionId, createdAt: Date.now() };
                 drawStrokeOnCanvas(stroke);
-                if (db && currentUser && firestoreSyncActive) addDoc(roomCollection('whiteboard'), stroke).catch(() => {});
+                if (broadcastChannel) {
+                    try { broadcastChannel.postMessage({ type: 'wb_stroke', roomCode, senderId: clientSessionId, stroke }); } catch (e) {}
+                }
+                if (db && currentUser && firestoreSyncActive) {
+                    addDoc(roomCollection('whiteboard'), stroke).catch((err) => console.error('Erreur WB:', err));
+                }
                 wbLastPoint = pt;
             };
             const endDraw = () => { wbDrawing = false; wbLastPoint = null; };
@@ -1382,9 +1473,15 @@
             btn.classList.toggle('bg-slate-100', !wbEraser); btn.classList.toggle('text-slate-700', !wbEraser);
         };
         window.clearWhiteboard = async () => {
+            const clearedAt = Date.now();
+            lastWbClearAt = clearedAt;
+            seenWbIds.clear();
             if (wbCtx && wbCanvas) wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
+            if (broadcastChannel) {
+                try { broadcastChannel.postMessage({ type: 'wb_clear', roomCode, senderId: clientSessionId, at: clearedAt }); } catch (e) {}
+            }
             if (db && currentUser && firestoreSyncActive) {
-                await addDoc(roomCollection('whiteboard'), { type: 'clear', createdAt: Date.now() }).catch(() => {});
+                await addDoc(roomCollection('whiteboard'), { type: 'clear', senderId: clientSessionId, createdAt: clearedAt }).catch(() => {});
                 await logAction('a effacé le tableau blanc.');
             }
             window.showToast('Tableau blanc effacé', 'info');
@@ -1418,16 +1515,19 @@
             const text = input.value.trim();
             if (!text) return;
             input.value = '';
-            const msg = { name: playerName, text, createdAt: Date.now() };
+            const msg = { name: playerName, senderId: clientSessionId, text, createdAt: Date.now() };
+            if (broadcastChannel) {
+                try { broadcastChannel.postMessage({ type: 'chat', roomCode, senderId: clientSessionId, message: msg }); } catch (e) {}
+            }
             if (db && currentUser && firestoreSyncActive) {
-                try { await addDoc(roomCollection('chat'), msg); } catch (err) {}
+                try {
+                    await addDoc(roomCollection('chat'), msg);
+                } catch (err) {
+                    console.error('Erreur envoi chat:', err);
+                    appendChatMessage(msg);
+                }
             } else {
-                const box = document.getElementById('chat-messages');
-                const div = document.createElement('div');
-                div.className = 'p-2.5 rounded-2xl bg-[#eaf7f8] text-slate-800';
-                div.innerHTML = `<div class="text-[11px] font-bold text-[#075985]">${playerName}</div><div>${text}</div>`;
-                box.appendChild(div);
-                box.scrollTop = box.scrollHeight;
+                appendChatMessage(msg);
             }
         });
 
