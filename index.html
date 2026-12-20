@@ -93,7 +93,7 @@
                     </div>
                 </div>
 
-                <!-- Centre : Contrôles Audio/Vidéo + Outils -->
+                <!-- Centre : Statut synchronisation -->
                 <div class="flex items-center gap-1.5 sm:gap-2">
                     <span id="sync-status-badge" class="hidden sm:inline-flex items-center gap-1.5 bg-white/10 px-3 py-1 rounded-full text-xs font-semibold text-cyan-100">
                         <i class="fa-solid fa-droplet text-cyan-300"></i>
@@ -649,7 +649,6 @@
                     localPeers.delete(msg.peer.uid);
                 } else {
                     localPeers.set(msg.peer.uid, msg.peer);
-                    // Répond immédiatement pour que l'autre onglet nous voie tout de suite
                     if (msg.type === 'presence') {
                         broadcastChannel.postMessage({
                             type: 'presence_ack',
@@ -672,7 +671,7 @@
         const joinRoom = async (silent = false) => {
             const nameVal = document.getElementById('player-name-input').value.trim();
             const rawCodeVal = document.getElementById('room-code-input').value.trim() || roomCode;
-            if (!nameVal) return window.showToast('Veuillez entrer votre prénom ou collège.', 'warn');
+            if (!nameVal) return window.showToast('Veuillez entrer votre collège.', 'warn');
             const codeVal = resolveRoomCode(nameVal, rawCodeVal);
             if (!codeVal || !ALLOWED_ROOMS[codeVal]) {
                 return window.showToast('Accès refusé : vous ne faites pas partie des classes référencées (ex : Bazas + 33430 ou Lados + 33124).', 'error');
@@ -738,6 +737,9 @@
             unsubscribers.forEach(u => u && u());
             unsubscribers = [];
             if (broadcastChannel) { broadcastChannel.close(); broadcastChannel = null; }
+            peerConnections.forEach(pc => { try { pc.close(); } catch (e) {} });
+            peerConnections.clear();
+            remoteStreams.clear();
             firestoreSyncActive = false;
             currentUser = null;
             if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
@@ -815,6 +817,78 @@
                     if (!data || data.to !== getParticipantDocId()) return;
                     handleWebRTCSignal(data);
                     deleteDoc(change.doc.ref).catch(() => {});
+                });
+            }, handleSyncError));
+
+            // Synchronisation temps réel du jeu
+            unsubscribers.push(onSnapshot(gameDocRef(), (snap) => {
+                if (!snap.exists()) return;
+                const data = snap.data();
+                if (data && data.phase) {
+                    gameState = {
+                        phase: data.phase || 'home',
+                        deck: Array.isArray(data.deck) ? data.deck : [],
+                        idx: typeof data.idx === 'number' ? data.idx : 0,
+                        teams: Array.isArray(data.teams) ? data.teams : [],
+                        currentTeam: typeof data.currentTeam === 'number' ? data.currentTeam : 0,
+                        hintShown: Boolean(data.hintShown),
+                        answerShown: Boolean(data.answerShown),
+                        earned: Boolean(data.earned)
+                    };
+                    renderGame();
+                }
+            }, handleSyncError));
+
+            // Synchronisation temps réel du chat
+            unsubscribers.push(onSnapshot(roomCollection('chat'), (snap) => {
+                const box = document.getElementById('chat-messages');
+                if (!box) return;
+                const msgs = snap.docs
+                    .map(d => d.data())
+                    .filter(Boolean)
+                    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+                if (!msgs.length) {
+                    box.innerHTML = '<p class="text-xs text-slate-400 text-center py-4">Bienvenue dans le chat de la classe !</p>';
+                    return;
+                }
+                box.innerHTML = msgs.map(m => `
+                    <div class="p-2.5 rounded-2xl ${m.name === playerName ? 'bg-[#075985]/10' : 'bg-[#eaf7f8]'} text-slate-800">
+                        <div class="text-[11px] font-bold text-[#075985]">${m.name || 'Participant'}</div>
+                        <div>${m.text || ''}</div>
+                    </div>`).join('');
+                box.scrollTop = box.scrollHeight;
+            }, handleSyncError));
+
+            // Synchronisation temps réel du journal d'activité
+            unsubscribers.push(onSnapshot(roomCollection('logs'), (snap) => {
+                const box = document.getElementById('logs-container');
+                if (!box) return;
+                const logs = snap.docs
+                    .map(d => d.data())
+                    .filter(Boolean)
+                    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+                    .slice(0, 50);
+                if (!logs.length) {
+                    box.innerHTML = '<p class="text-slate-400 text-center py-4">Aucune action récente.</p>';
+                    return;
+                }
+                box.innerHTML = logs.map(l => `
+                    <div class="p-2 rounded-xl bg-slate-50 border border-slate-100">
+                        <span class="font-bold text-[#075985]">${l.name || 'Participant'}</span> ${l.text || ''}
+                    </div>`).join('');
+            }, handleSyncError));
+
+            // Synchronisation temps réel du tableau blanc
+            unsubscribers.push(onSnapshot(roomCollection('whiteboard'), (snap) => {
+                snap.docChanges().forEach(change => {
+                    if (change.type !== 'added') return;
+                    const s = change.doc.data();
+                    if (!s) return;
+                    if (s.type === 'clear') {
+                        if (wbCtx && wbCanvas) wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
+                    } else if (typeof s.x1 === 'number' && typeof s.y1 === 'number') {
+                        drawStrokeOnCanvas(s);
+                    }
                 });
             }, handleSyncError));
         }
@@ -1117,8 +1191,17 @@
             remoteParticipants.forEach(async (p, peerId) => {
                 if (!p || p.leaving || peerId === myId) return;
                 const pc = createPeerConnection(peerId);
-                // L'identifiant le plus petit initie l'offre pour éviter les collisions
-                if (myId < peerId && pc.signalingState === 'stable' && !pc.remoteDescription) {
+                let addedTrack = false;
+                localStream.getTracks().forEach(track => {
+                    const sender = pc.getSenders().find(s => s.track && s.track.kind === track.kind);
+                    if (sender) {
+                        if (sender.track !== track) sender.replaceTrack(track).catch(() => {});
+                    } else {
+                        pc.addTrack(track, localStream);
+                        addedTrack = true;
+                    }
+                });
+                if ((myId < peerId || addedTrack) && pc.signalingState === 'stable') {
                     try {
                         const offer = await pc.createOffer();
                         await pc.setLocalDescription(offer);
