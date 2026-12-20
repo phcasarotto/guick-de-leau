@@ -588,7 +588,9 @@
                     } else {
                         await setDoc(doc(roomCollection('participants'), getParticipantDocId()), payload, { merge: true });
                     }
-                } catch (e) {}
+                } catch (e) {
+                    console.error('Erreur publishPresence Firestore:', e);
+                }
             }
         };
 
@@ -634,12 +636,34 @@
             broadcastChannel = new BroadcastChannel(`guick_room_${roomCode}`);
             broadcastChannel.onmessage = (event) => {
                 const msg = event.data;
-                if (!msg || msg.roomCode !== roomCode || !msg.peer) return;
-                if (msg.peer.sessionId === clientSessionId) return;
+                if (!msg || msg.roomCode !== roomCode) return;
+                if (msg.type === 'buzz' && msg.buzz) {
+                    if (msg.buzz.sessionId !== clientSessionId && msg.buzz.at > lastSeenBuzzAt) {
+                        lastSeenBuzzAt = msg.buzz.at;
+                        window.showToast(`✋ ${msg.buzz.name} a levé la main !`, 'warn');
+                    }
+                    return;
+                }
+                if (!msg.peer || msg.peer.sessionId === clientSessionId) return;
                 if (msg.type === 'leave') {
                     localPeers.delete(msg.peer.uid);
                 } else {
                     localPeers.set(msg.peer.uid, msg.peer);
+                    // Répond immédiatement pour que l'autre onglet nous voie tout de suite
+                    if (msg.type === 'presence') {
+                        broadcastChannel.postMessage({
+                            type: 'presence_ack',
+                            roomCode,
+                            peer: {
+                                uid: getParticipantDocId(),
+                                sessionId: clientSessionId,
+                                name: playerName,
+                                joinedAt: Date.now(),
+                                lastSeen: Date.now(),
+                                leaving: false
+                            }
+                        });
+                    }
                 }
                 refreshMergedParticipants();
             };
@@ -846,13 +870,19 @@
         window.buzz = async () => {
             const now = Date.now();
             lastSeenBuzzAt = now;
+            const buzzData = { name: playerName, sessionId: clientSessionId, at: now };
             window.showToast(`✋ ${playerName} a levé la main !`, 'warn');
+            if (broadcastChannel) {
+                try {
+                    broadcastChannel.postMessage({ type: 'buzz', roomCode, buzz: buzzData });
+                } catch (e) {}
+            }
             if (db && currentUser && firestoreSyncActive) {
                 try {
-                    await setDoc(metaDocRef(), {
-                        lastBuzz: { name: playerName, sessionId: clientSessionId, at: now }
-                    }, { merge: true });
-                } catch (e) {}
+                    await setDoc(metaDocRef(), { lastBuzz: buzzData }, { merge: true });
+                } catch (e) {
+                    console.error('Erreur buzz Firestore:', e);
+                }
             }
             await logAction('a buzzé / levé la main !');
         };
