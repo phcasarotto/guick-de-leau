@@ -43,16 +43,15 @@
 
             <div class="space-y-4">
                 <div>
-                    <label for="player-name-input" class="block text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">Votre prénom / collège</label>
-                    <input id="player-name-input" type="text" placeholder="Ex : Bazas, Lados, Marie..."
+                    <label for="player-name-input" class="block text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">Votre collège</label>
+                    <input id="player-name-input" type="text"
                         class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-[#168aad] focus:ring-2 focus:ring-[#168aad]/20 outline-none font-medium text-slate-800">
                 </div>
 
                 <div id="room-code-group">
-                    <label for="room-code-input" class="block text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">Votre code postal / code de salle</label>
-                    <input id="room-code-input" type="text" placeholder="Ex : 33430 (ou BAZAS33430)"
+                    <label for="room-code-input" class="block text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">Code de la salle</label>
+                    <input id="room-code-input" type="text"
                         class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-[#168aad] focus:ring-2 focus:ring-[#168aad]/20 outline-none font-medium text-slate-800">
-                    <p class="text-[11px] text-slate-400 mt-1">Saisissez votre nom (ex : Bazas) puis votre code (ex : 33430).</p>
                 </div>
 
                 <button type="button" id="join-room-btn"
@@ -407,6 +406,15 @@
         let remoteParticipants = new Map();
         let localStream = null, micEnabled = false, camEnabled = false, isVideoStripCollapsed = false;
         let unsubscribers = [];
+        let lastSeenBuzzAt = 0;
+        let peerConnections = new Map();
+        let remoteStreams = new Map();
+        const rtcConfig = {
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' }
+            ]
+        };
 
         let gameState = {
             phase: 'home', deck: [], idx: 0, teams: [], currentTeam: 0,
@@ -753,7 +761,17 @@
             };
 
             unsubscribers.push(onSnapshot(metaDocRef(), (snap) => {
-                if (snap.exists()) { roomLocked = Boolean(snap.data().locked); updateLockUI(); }
+                if (snap.exists()) {
+                    const data = snap.data();
+                    roomLocked = Boolean(data.locked);
+                    updateLockUI();
+                    if (data.lastBuzz && data.lastBuzz.at && data.lastBuzz.at > lastSeenBuzzAt) {
+                        lastSeenBuzzAt = data.lastBuzz.at;
+                        if (data.lastBuzz.sessionId !== clientSessionId) {
+                            window.showToast(`✋ ${data.lastBuzz.name} a levé la main !`, 'warn');
+                        }
+                    }
+                }
             }, handleSyncError));
 
             unsubscribers.push(onSnapshot(roomCollection('participants'), (snap) => {
@@ -763,39 +781,16 @@
                     if (data) remoteParticipants.set(d.id, { ...data, uid: data.uid || d.id });
                 });
                 refreshMergedParticipants();
+                if (localStream) syncWebRTCPeers();
             }, handleSyncError));
 
-            unsubscribers.push(onSnapshot(gameDocRef(), (snap) => {
-                if (snap.exists()) { gameState = snap.data(); renderGame(); }
-            }, handleSyncError));
-
-            unsubscribers.push(onSnapshot(roomCollection('chat'), (snap) => {
-                const msgs = snap.docs.map(d => d.data()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-                const box = document.getElementById('chat-messages');
-                box.innerHTML = msgs.length
-                    ? msgs.map(m => `<div class="p-2.5 rounded-2xl bg-[#eaf7f8] text-slate-800"><div class="text-[11px] font-bold text-[#075985]">${m.name}</div><div>${m.text}</div></div>`).join('')
-                    : '<p class="text-xs text-slate-400 text-center py-4">Bienvenue dans le chat de la classe !</p>';
-                box.scrollTop = box.scrollHeight;
-            }, handleSyncError));
-
-            unsubscribers.push(onSnapshot(roomCollection('logs'), (snap) => {
-                const logs = snap.docs.map(d => d.data()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-                document.getElementById('logs-container').innerHTML = logs.length
-                    ? logs.map(l => `<div class="p-2 rounded-xl bg-slate-50 border border-slate-100"><span class="font-bold text-[#075985]">${l.name}</span> ${l.text}</div>`).join('')
-                    : '<p class="text-slate-400 text-center py-4">Aucune action récente.</p>';
-            }, handleSyncError));
-
-            unsubscribers.push(onSnapshot(roomCollection('whiteboard'), (snap) => {
+            unsubscribers.push(onSnapshot(roomCollection('signals'), (snap) => {
                 snap.docChanges().forEach(change => {
-                    if (change.type === 'added') {
-                        const d = change.doc.data();
-                        if (d.type === 'clear') {
-                            if (wbCtx && wbCanvas) wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
-                        } else {
-                            if (!wbCanvas) window.toggleWhiteboard();
-                            drawStrokeOnCanvas(d);
-                        }
-                    }
+                    if (change.type !== 'added') return;
+                    const data = change.doc.data();
+                    if (!data || data.to !== getParticipantDocId()) return;
+                    handleWebRTCSignal(data);
+                    deleteDoc(change.doc.ref).catch(() => {});
                 });
             }, handleSyncError));
         }
@@ -849,7 +844,16 @@
         };
         window.resetToHome = async () => { gameState.phase = 'home'; await saveGameState(); };
         window.buzz = async () => {
+            const now = Date.now();
+            lastSeenBuzzAt = now;
             window.showToast(`✋ ${playerName} a levé la main !`, 'warn');
+            if (db && currentUser && firestoreSyncActive) {
+                try {
+                    await setDoc(metaDocRef(), {
+                        lastBuzz: { name: playerName, sessionId: clientSessionId, at: now }
+                    }, { merge: true });
+                } catch (e) {}
+            }
             await logAction('a buzzé / levé la main !');
         };
 
@@ -1004,6 +1008,7 @@
                 micEnabled = true;
                 startMicMeter();
                 window.showToast('Micro activé', 'success');
+                syncWebRTCPeers();
             } else {
                 if (localStream) localStream.getAudioTracks().forEach(t => { t.enabled = false; });
                 micEnabled = false;
@@ -1022,6 +1027,7 @@
                 track.enabled = true;
                 camEnabled = true;
                 window.showToast('Caméra activée', 'success');
+                syncWebRTCPeers();
             } else {
                 if (localStream) localStream.getVideoTracks().forEach(t => { t.enabled = false; });
                 camEnabled = false;
@@ -1030,6 +1036,90 @@
             updateMediaButtons();
             updateLocalVideoElement();
         };
+
+        // SIGNALISATION WEBRTC (PARTAGE VIDÉO / AUDIO)
+        async function sendSignal(to, payload) {
+            if (!db || !currentUser || !firestoreSyncActive || !to) return;
+            try {
+                await addDoc(roomCollection('signals'), {
+                    from: getParticipantDocId(),
+                    to,
+                    ...payload,
+                    createdAt: Date.now()
+                });
+            } catch (e) {}
+        }
+
+        function createPeerConnection(peerId) {
+            if (peerConnections.has(peerId)) return peerConnections.get(peerId);
+            const pc = new RTCPeerConnection(rtcConfig);
+            peerConnections.set(peerId, pc);
+
+            if (localStream) {
+                localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+            }
+
+            pc.onicecandidate = (event) => {
+                if (event.candidate) {
+                    sendSignal(peerId, { type: 'ice', candidate: event.candidate.toJSON() });
+                }
+            };
+
+            pc.ontrack = (event) => {
+                const stream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
+                remoteStreams.set(peerId, stream);
+                refreshMergedParticipants();
+            };
+
+            pc.onconnectionstatechange = () => {
+                if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+                    peerConnections.delete(peerId);
+                    remoteStreams.delete(peerId);
+                    refreshMergedParticipants();
+                }
+            };
+            return pc;
+        }
+
+        async function syncWebRTCPeers() {
+            if (!localStream || !db || !currentUser || !firestoreSyncActive) return;
+            const myId = getParticipantDocId();
+            remoteParticipants.forEach(async (p, peerId) => {
+                if (!p || p.leaving || peerId === myId) return;
+                const pc = createPeerConnection(peerId);
+                // L'identifiant le plus petit initie l'offre pour éviter les collisions
+                if (myId < peerId && pc.signalingState === 'stable' && !pc.remoteDescription) {
+                    try {
+                        const offer = await pc.createOffer();
+                        await pc.setLocalDescription(offer);
+                        await sendSignal(peerId, { type: 'offer', sdp: offer.sdp });
+                    } catch (e) {}
+                }
+            });
+        }
+
+        async function handleWebRTCSignal(msg) {
+            const pc = createPeerConnection(msg.from);
+            try {
+                if (msg.type === 'offer') {
+                    await pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: msg.sdp }));
+                    if (localStream) {
+                        localStream.getTracks().forEach(track => {
+                            if (!pc.getSenders().some(s => s.track === track)) pc.addTrack(track, localStream);
+                        });
+                    }
+                    const answer = await pc.createAnswer();
+                    await pc.setLocalDescription(answer);
+                    await sendSignal(msg.from, { type: 'answer', sdp: answer.sdp });
+                } else if (msg.type === 'answer') {
+                    if (pc.signalingState !== 'stable') {
+                        await pc.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: msg.sdp }));
+                    }
+                } else if (msg.type === 'ice' && msg.candidate) {
+                    await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+                }
+            } catch (e) {}
+        }
 
         function updateLocalVideoElement() {
             const v = document.getElementById('local-video-el');
@@ -1066,25 +1156,35 @@
             const others = participants.filter(p => (p.sessionId || p.uid) !== clientSessionId && p.uid !== myId);
 
             const localTile = `
-                <div class="relative aspect-video rounded-2xl overflow-hidden bg-[#0c4a6e] flex items-center justify-center text-white shadow-inner">
-                    <video id="local-video-el" autoplay playsinline muted class="${camEnabled && localStream && localStream.getVideoTracks().length > 0 ? 'w-full h-full object-cover' : 'hidden'}"></video>
-                    <div id="local-avatar-el" class="${camEnabled && localStream && localStream.getVideoTracks().length > 0 ? 'hidden' : 'flex flex-col items-center gap-1'}">
+                <div class="relative aspect-video rounded-2xl overflow-hidden bg-[#075985] flex items-center justify-center text-white shadow-inner">
+                    <video id="local-video-el" autoplay muted playsinline class="hidden"></video>
+                    <div id="local-avatar-el" class="flex flex-col items-center gap-1">
                         <div class="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center font-bold">${(playerName || '?').charAt(0).toUpperCase()}</div>
                     </div>
-                    <span class="absolute bottom-1.5 left-1.5 flex items-center gap-1.5 text-[11px] font-bold bg-black/45 px-2 py-0.5 rounded-lg">
-                        <i id="local-mic-badge" class="fa-solid ${micEnabled ? 'fa-microphone text-emerald-400' : 'fa-microphone-slash text-rose-400'} text-[10px]"></i>
-                        ${playerName} (vous)
+                    <span class="absolute bottom-1.5 left-1.5 text-[11px] font-bold bg-black/45 px-2 py-0.5 rounded-lg flex items-center gap-1.5">
+                        <i id="local-mic-badge" class="${micEnabled ? 'fa-solid fa-microphone text-emerald-400 text-[10px]' : 'fa-solid fa-microphone-slash text-rose-400 text-[10px]'}"></i>
+                        ${playerName || 'Moi'} (Vous)
                     </span>
                 </div>`;
-            const otherTiles = others.map(p => `
+            const otherTiles = others.map(p => {
+                const rStream = remoteStreams.get(p.uid);
+                const hasRemoteStream = Boolean(rStream);
+                return `
                 <div class="relative aspect-video rounded-2xl overflow-hidden bg-[#168aad] flex items-center justify-center text-white shadow-inner">
-                    <div class="flex flex-col items-center gap-1">
+                    <video data-peer-id="${p.uid}" autoplay playsinline class="${hasRemoteStream ? 'w-full h-full object-cover' : 'hidden'}"></video>
+                    <div class="${hasRemoteStream ? 'hidden' : 'flex flex-col items-center gap-1'}">
                         <div class="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center font-bold">${(p.name || '?').charAt(0).toUpperCase()}</div>
                     </div>
                     <span class="absolute bottom-1.5 left-1.5 text-[11px] font-bold bg-black/45 px-2 py-0.5 rounded-lg">${p.name || 'Participant'}</span>
-                </div>`).join('');
+                </div>`;
+            }).join('');
 
             grid.innerHTML = localTile + otherTiles;
+            grid.querySelectorAll('video[data-peer-id]').forEach(v => {
+                const pid = v.getAttribute('data-peer-id');
+                const rs = remoteStreams.get(pid);
+                if (rs && v.srcObject !== rs) v.srcObject = rs;
+            });
             updateLocalVideoElement();
         }
 
@@ -1149,7 +1249,12 @@
         window.toggleWhiteboard = () => {
             wbOpen = !wbOpen;
             document.getElementById('whiteboard-section').classList.toggle('hidden', !wbOpen);
-            if (wbOpen) { if (!wbCanvas) initWhiteboard(); else setTimeout(resizeWhiteboard, 50); }
+            if (wbOpen) {
+                setTimeout(() => {
+                    if (!wbCanvas) initWhiteboard();
+                    else resizeWhiteboard();
+                }, 80);
+            }
         };
         window.setBrushColor = (color) => {
             wbColor = color; wbEraser = false;
