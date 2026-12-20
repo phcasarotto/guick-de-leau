@@ -331,7 +331,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection, addDoc, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         const quizData = {
             6: {
@@ -556,6 +556,45 @@
                 window.location.hash = `salle=${encodeURIComponent(roomCode)}&etab=${encodeURIComponent(etabName)}&nom=${encodeURIComponent(playerName)}&ok=1`;
             } else {
                 window.location.hash = `salle=${encodeURIComponent(roomCode)}&etab=${encodeURIComponent(etabName)}`;
+            }
+        };
+
+        const clearLobbySessionData = () => {
+            localStorage.removeItem('guick_room_code');
+            localStorage.removeItem('guick_etab_name');
+            localStorage.removeItem('guick_connected');
+            localStorage.removeItem('guick_player_name');
+            roomCode = '';
+            etabName = 'Salle collaborative • ODD 6 & ODD 14';
+            const nameInput = document.getElementById('player-name-input');
+            const codeInput = document.getElementById('room-code-input');
+            const codeGroup = document.getElementById('room-code-group');
+            if (nameInput) nameInput.value = '';
+            if (codeInput) codeInput.value = '';
+            if (codeGroup) codeGroup.classList.remove('hidden');
+            updateEtabUI();
+            if (window.location.hash) {
+                history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+            }
+        };
+
+        const clearRoomCollectionDocs = async (colName) => {
+            if (!db || !currentUser || !firestoreSyncActive || !roomCode) return;
+            try {
+                const snap = await getDocs(roomCollection(colName));
+                await Promise.all(snap.docs.map(d => deleteDoc(d.ref).catch(() => {})));
+            } catch (e) {}
+        };
+
+        const resetChatAndLogsUI = () => {
+            seenChatIds.clear();
+            const chatBox = document.getElementById('chat-messages');
+            if (chatBox) {
+                chatBox.innerHTML = '<p class="text-xs text-slate-400 text-center py-4">Bienvenue dans le chat de la classe !</p>';
+            }
+            const logsBox = document.getElementById('logs-container');
+            if (logsBox) {
+                logsBox.innerHTML = '<p class="text-slate-400 text-center py-4">Aucune action récente.</p>';
             }
         };
 
@@ -816,7 +855,6 @@
 
         const leaveRoom = async (forcedByHost = false) => {
             const wasHost = hostSessionId === clientSessionId;
-            persistSession(false);
             if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
 
             if (wasHost && !forcedByHost) {
@@ -825,6 +863,12 @@
                 }
                 if (db && currentUser && firestoreSyncActive) {
                     try {
+                        await Promise.all([
+                            clearRoomCollectionDocs('chat'),
+                            clearRoomCollectionDocs('logs'),
+                            clearRoomCollectionDocs('whiteboard'),
+                            clearRoomCollectionDocs('signals')
+                        ]);
                         await setDoc(metaDocRef(), {
                             sessionOpen: false,
                             hostSessionId: null,
@@ -832,10 +876,15 @@
                             locked: false,
                             wbOpen: false,
                             wbOpenUpdatedAt: Date.now(),
+                            lastBuzz: null,
                             updatedAt: Date.now()
                         }, { merge: true });
                     } catch (e) {}
                 }
+                resetChatAndLogsUI();
+                clearLobbySessionData();
+            } else {
+                persistSession(false);
             }
 
             await publishPresence(true);
