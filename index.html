@@ -399,6 +399,9 @@
         let etabName = 'Salle collaborative • ODD 6 & ODD 14';
         let playerName = 'Participant';
         let roomLocked = false;
+        let sessionOpen = false;
+        let hostSessionId = null;
+        let lastWbOpenUpdatedAt = 0;
         let firestoreSyncActive = false;
         let heartbeatTimer = null;
         let broadcastChannel = null;
@@ -575,6 +578,7 @@
                 authUid: currentUser ? currentUser.uid : null,
                 sessionId: clientSessionId,
                 name: playerName,
+                isHost: hostSessionId === clientSessionId,
                 joinedAt: Date.now(),
                 lastSeen: Date.now(),
                 leaving
@@ -666,6 +670,15 @@
                     if (wbCtx && wbCanvas) wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
                     return;
                 }
+                if (msg.type === 'wb_toggle' && typeof msg.wbOpen === 'boolean' && msg.senderId !== clientSessionId) {
+                    applyWhiteboardState(msg.wbOpen);
+                    return;
+                }
+                if (msg.type === 'session_closed' && msg.senderId !== clientSessionId) {
+                    window.showToast('La session a été fermée par l’organisateur.', 'warn');
+                    leaveRoom(true);
+                    return;
+                }
                 if (msg.type === 'log' && msg.entry && msg.senderId !== clientSessionId) {
                     appendLogItem(msg.entry.name, msg.entry.text);
                     return;
@@ -706,18 +719,10 @@
             playerName = nameVal;
             roomCode = codeVal;
             etabName = ALLOWED_ROOMS[roomCode];
-            persistSession(true);
-
-            document.getElementById('header-room-code').textContent = roomCode;
-            updateEtabUI();
-            document.getElementById('lobby-screen').classList.add('hidden');
-            document.getElementById('app-screen').classList.remove('hidden');
-            document.getElementById('app-screen').classList.add('flex');
 
             remoteParticipants.clear();
             localPeers.clear();
             setupBroadcastChannel();
-            refreshMergedParticipants();
 
             firestoreSyncActive = false;
             setSyncBadge('warn', 'Connexion...');
@@ -731,12 +736,59 @@
                     }
                     currentUser = auth.currentUser;
                     firestoreSyncActive = true;
+
+                    // Vérifier si la session est déjà ouverte par un hôte
+                    const { getDoc } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js");
+                    const metaSnap = await getDoc(metaDocRef()).catch(() => null);
+                    const metaData = metaSnap && metaSnap.exists() ? metaSnap.data() : null;
+                    const now = Date.now();
+                    const activeHost = metaData && metaData.sessionOpen && metaData.hostSessionId && (now - (metaData.hostHeartbeat || 0) < 60000);
+
+                    if (!activeHost) {
+                        // L'utilisateur ouvre la salle et devient l'hôte
+                        hostSessionId = clientSessionId;
+                        sessionOpen = true;
+                        roomLocked = false;
+                        await setDoc(metaDocRef(), {
+                            sessionOpen: true,
+                            hostSessionId: clientSessionId,
+                            hostName: playerName,
+                            hostHeartbeat: now,
+                            locked: false,
+                            wbOpen: false,
+                            wbOpenUpdatedAt: now,
+                            updatedAt: now
+                        }, { merge: true });
+                    } else {
+                        if (metaData.locked) {
+                            return window.showToast('Salle verrouillée : l’accès est temporairement fermé.', 'error');
+                        }
+                        hostSessionId = metaData.hostSessionId;
+                        sessionOpen = true;
+                        roomLocked = Boolean(metaData.locked);
+                        if (typeof metaData.wbOpen === 'boolean') {
+                            applyWhiteboardState(metaData.wbOpen);
+                        }
+                    }
+
+                    persistSession(true);
+                    document.getElementById('header-room-code').textContent = roomCode;
+                    updateEtabUI();
+                    updateLockUI();
+                    document.getElementById('lobby-screen').classList.add('hidden');
+                    document.getElementById('app-screen').classList.remove('hidden');
+                    document.getElementById('app-screen').classList.add('flex');
+                    refreshMergedParticipants();
+
                     setSyncBadge('ok', 'Synchro active');
                     await publishPresence(false);
                     subscribeRoom();
                     if (heartbeatTimer) clearInterval(heartbeatTimer);
-                    heartbeatTimer = setInterval(() => {
-                        publishPresence(false);
+                    heartbeatTimer = setInterval(async () => {
+                        await publishPresence(false);
+                        if (hostSessionId === clientSessionId && db && currentUser && firestoreSyncActive) {
+                            await setDoc(metaDocRef(), { hostHeartbeat: Date.now(), sessionOpen: true }, { merge: true }).catch(() => {});
+                        }
                         refreshMergedParticipants();
                     }, 20000);
                     if (!silent) await logAction('a rejoint la salle.');
@@ -750,15 +802,42 @@
                 }
             } else {
                 setSyncBadge('warn', 'Mode local');
+                persistSession(true);
+                document.getElementById('header-room-code').textContent = roomCode;
+                updateEtabUI();
+                document.getElementById('lobby-screen').classList.add('hidden');
+                document.getElementById('app-screen').classList.remove('hidden');
+                document.getElementById('app-screen').classList.add('flex');
+                refreshMergedParticipants();
             }
 
-            await publishPresence(false);
             if (!silent) window.showToast(`Bienvenue dans la salle ${roomCode} (${etabName}) !`, 'success');
         };
 
-        const leaveRoom = async () => {
+        const leaveRoom = async (forcedByHost = false) => {
+            const wasHost = hostSessionId === clientSessionId;
             persistSession(false);
             if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+
+            if (wasHost && !forcedByHost) {
+                if (broadcastChannel) {
+                    try { broadcastChannel.postMessage({ type: 'session_closed', roomCode, senderId: clientSessionId }); } catch (e) {}
+                }
+                if (db && currentUser && firestoreSyncActive) {
+                    try {
+                        await setDoc(metaDocRef(), {
+                            sessionOpen: false,
+                            hostSessionId: null,
+                            hostHeartbeat: 0,
+                            locked: false,
+                            wbOpen: false,
+                            wbOpenUpdatedAt: Date.now(),
+                            updatedAt: Date.now()
+                        }, { merge: true });
+                    } catch (e) {}
+                }
+            }
+
             await publishPresence(true);
             unsubscribers.forEach(u => u && u());
             unsubscribers = [];
@@ -767,6 +846,8 @@
             peerConnections.clear();
             remoteStreams.clear();
             firestoreSyncActive = false;
+            sessionOpen = false;
+            hostSessionId = null;
             currentUser = null;
             if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
             micEnabled = false; camEnabled = false;
@@ -817,6 +898,23 @@
                     const data = snap.data();
                     roomLocked = Boolean(data.locked);
                     updateLockUI();
+
+                    // Si l'hôte a fermé la session, déconnecter tout le monde
+                    if (data.sessionOpen === false && hostSessionId !== clientSessionId) {
+                        window.showToast('La salle a été fermée par l’organisateur.', 'warn');
+                        leaveRoom(true);
+                        return;
+                    }
+                    if (data.hostSessionId) {
+                        hostSessionId = data.hostSessionId;
+                    }
+
+                    // Synchronisation ouverture / fermeture du tableau blanc
+                    if (typeof data.wbOpen === 'boolean' && (data.wbOpenUpdatedAt || 0) >= lastWbOpenUpdatedAt) {
+                        lastWbOpenUpdatedAt = data.wbOpenUpdatedAt || Date.now();
+                        applyWhiteboardState(data.wbOpen);
+                    }
+
                     const buzz = data.lastBuzz;
                     if (buzz && typeof buzz.at === 'number' && buzz.at > lastSeenBuzzAt) {
                         lastSeenBuzzAt = buzz.at;
@@ -852,21 +950,19 @@
             unsubscribers.push(onSnapshot(gameDocRef(), (snap) => {
                 if (!snap.exists()) return;
                 const data = snap.data();
-                if (!data || !data.phase) return;
-                if (data.updatedBy === clientSessionId && gameState.phase === data.phase && gameState.idx === data.idx && gameState.earned === Boolean(data.earned) && gameState.hintShown === Boolean(data.hintShown) && gameState.answerShown === Boolean(data.answerShown)) {
-                    return;
+                if (data && data.phase && data.updatedBy !== clientSessionId) {
+                    gameState = {
+                        phase: data.phase || 'home',
+                        deck: Array.isArray(data.deck) ? data.deck : [],
+                        idx: typeof data.idx === 'number' ? data.idx : 0,
+                        teams: Array.isArray(data.teams) ? data.teams : [],
+                        currentTeam: typeof data.currentTeam === 'number' ? data.currentTeam : 0,
+                        hintShown: Boolean(data.hintShown),
+                        answerShown: Boolean(data.answerShown),
+                        earned: Boolean(data.earned)
+                    };
+                    renderGame();
                 }
-                gameState = {
-                    phase: data.phase || 'home',
-                    deck: Array.isArray(data.deck) ? data.deck : [],
-                    idx: typeof data.idx === 'number' ? data.idx : 0,
-                    teams: Array.isArray(data.teams) ? data.teams : [],
-                    currentTeam: typeof data.currentTeam === 'number' ? data.currentTeam : 0,
-                    hintShown: Boolean(data.hintShown),
-                    answerShown: Boolean(data.answerShown),
-                    earned: Boolean(data.earned)
-                };
-                renderGame();
             }, handleSyncError));
 
             // Synchronisation temps réel du chat
@@ -917,6 +1013,34 @@
                 });
             }, handleSyncError));
         }
+
+        function applyWhiteboardState(open) {
+            wbOpen = Boolean(open);
+            const section = document.getElementById('whiteboard-section');
+            if (section) section.classList.toggle('hidden', !wbOpen);
+            if (wbOpen) {
+                setTimeout(() => {
+                    if (!wbCanvas) initWhiteboard();
+                    else resizeWhiteboard();
+                }, 80);
+            }
+        }
+
+        window.toggleWhiteboard = async () => {
+            const nextState = !wbOpen;
+            const now = Date.now();
+            lastWbOpenUpdatedAt = now;
+            applyWhiteboardState(nextState);
+            if (broadcastChannel) {
+                try { broadcastChannel.postMessage({ type: 'wb_toggle', roomCode, senderId: clientSessionId, wbOpen: nextState, at: now }); } catch (e) {}
+            }
+            if (db && currentUser && firestoreSyncActive) {
+                try {
+                    await setDoc(metaDocRef(), { wbOpen: nextState, wbOpenUpdatedAt: now, updatedAt: now }, { merge: true });
+                } catch (e) {}
+            }
+            await logAction(nextState ? 'a ouvert le tableau blanc.' : 'a fermé le tableau blanc.');
+        };
 
         function renderChatMessages(msgs) {
             const box = document.getElementById('chat-messages');
@@ -1532,12 +1656,12 @@
         });
 
         window.addEventListener('pagehide', () => {
-            if (roomCode) publishPresence(true);
-        });
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible' && roomCode) {
-                publishPresence(false);
-                refreshMergedParticipants();
+            if (roomCode) {
+                if (hostSessionId === clientSessionId) {
+                    leaveRoom(false);
+                } else {
+                    publishPresence(true);
+                }
             }
         });
 
